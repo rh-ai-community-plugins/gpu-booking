@@ -42,13 +42,13 @@ When a reservation becomes active, the sync applies three objects. For user `ali
 
 | Object | Name | Details |
 |--------|------|---------|
-| ClusterQueue | `user-alice` | Cohort `unreserved`, protected quota (2 GPU + share-based CPU/memory), label `rhai-tmm.dev/until` |
+| ClusterQueue | `user-alice` | Cohort `unreserved`, protected quota (2 GPU + share-based CPU/memory), label `gpubooking.openshift.io/until` |
 | LocalQueue | `reserved` (in `user-alice`) | Points at `user-alice` |
 | HardwareProfiles | `reserved-gpu`, ... | One per reserved resource type, wired to the `reserved` LocalQueue |
 
 - The namespace is `user-<username>` (created on demand) — or the target namespace for admin-created [system bookings](making-bookings), which use a `system-<namespace>` ClusterQueue instead.
 - CPU/memory for the quota follow each resource type's GPU-equivalent **share** (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), floored at 2 CPU / 8Gi.
-- All three objects carry the `rhai-tmm.dev/until` label (unix timestamp of the booking end).
+- All three objects carry the `gpubooking.openshift.io/until` label (unix timestamp of the booking end).
 
 ## Expiry and cleanup
 

@@ -1,4 +1,4 @@
-module github.com/eformat/gpu-booking-plugin
+module github.com/rh-ai-community-plugins/gpu-booking
 
 go 1.25.0
 

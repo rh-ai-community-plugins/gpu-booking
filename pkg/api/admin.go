@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func AdminListBookings(w http.ResponseWriter, r *http.Request) {

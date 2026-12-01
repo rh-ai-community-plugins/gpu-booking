@@ -35,7 +35,7 @@ Kueue auto-bookings are visually distinct in the booking grid:
 | Amber **Override** button | Click to replace with your reserved booking |
 | Namespace/owner name | Shows which project is using the resource |
 
-The owner is resolved from the namespace's `rhai-tmm.dev/owner` label, falling back to the namespace name.
+The owner is resolved from the namespace's `gpubooking.openshift.io/owner` label, then its `openshift.io/requester` annotation (set by OpenShift on self-provisioned projects), falling back to the namespace name.
 
 ### Consumed bookings in the GPU Usage Overview
 

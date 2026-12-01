@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 const (
@@ -22,12 +22,36 @@ const (
 	drainTimeoutSeconds      = 30 * 60 // 30 minutes: force-delete CQ if drain exceeds this
 )
 
+// Labels the plugin puts on the Kueue/HardwareProfile objects it manages.
+const (
+	labelPrefix     = "gpubooking.openshift.io/"
+	labelUntil      = labelPrefix + "until"       // booking end, unix seconds
+	labelNamespace  = labelPrefix + "namespace"   // system booking target namespace (on the CQ)
+	labelDraining   = labelPrefix + "draining"    // "true" once HoldAndDrain is set
+	labelDrainStart = labelPrefix + "drain-start" // drain start, unix seconds
+	labelOwner      = labelPrefix + "owner"       // optional namespace owner display name
+
+	// ponytail: objects created by earlier releases carry this prefix. Active
+	// ones are relabeled on the next sync (server-side apply drops the old keys);
+	// stale ones are still found by k8sListWithLabel and labelValue. Remove after
+	// a release or two, once upgraded clusters have cleaned up.
+	legacyLabelPrefix = "rhai-tmm.dev/"
+)
+
+// labelValue returns the value of a plugin label, falling back to its legacy key.
+func labelValue(labels map[string]string, key string) string {
+	if v, ok := labels[key]; ok {
+		return v
+	}
+	return labels[legacyLabelPrefix+strings.TrimPrefix(key, labelPrefix)]
+}
+
 // sanitizeK8sName converts a username (e.g. "cluster-admin@redhat.com") into a
 // valid Kubernetes resource name by stripping the @domain suffix and replacing
-// any invalid characters. This matches the namespace convention (e.g. "user-mhepburn").
+// any invalid characters. This matches the namespace convention (e.g. "user-alice").
 func sanitizeK8sName(name string) string {
 	name = strings.ToLower(name)
-	// Strip @domain - namespaces use short usernames (e.g. "user-mhepburn")
+	// Strip @domain - namespaces use short usernames (e.g. "user-alice")
 	if idx := strings.Index(name, "@"); idx >= 0 {
 		name = name[:idx]
 	}
@@ -316,12 +340,12 @@ func applyUserReservation(res userReservation) error {
 	}
 
 	cqLabels := map[string]string{
-		"rhai-tmm.dev/until": untilStr,
+		labelUntil: untilStr,
 	}
 	// System bookings record their target namespace on the ClusterQueue so the
 	// drain/cleanup paths can find the LocalQueue/HardwareProfiles to remove.
 	if res.IsSystem {
-		cqLabels["rhai-tmm.dev/namespace"] = ns
+		cqLabels[labelNamespace] = ns
 	}
 
 	cq := map[string]any{
@@ -375,11 +399,7 @@ func applyUserReservation(res userReservation) error {
 			"name":      "reserved",
 			"namespace": ns,
 			"labels": map[string]string{
-				"rhai-tmm.dev/until": untilStr,
-			},
-			"annotations": map[string]string{
-				"argocd.argoproj.io/sync-options": "SkipDryRunOnMissingResource=true",
-				"argocd.argoproj.io/sync-wave":    "1",
+				labelUntil: untilStr,
 			},
 		},
 		"spec": map[string]any{
@@ -431,7 +451,7 @@ func applyUserReservation(res userReservation) error {
 				"name":      profileName,
 				"namespace": ns,
 				"labels": map[string]string{
-					"rhai-tmm.dev/until": untilStr,
+					labelUntil: untilStr,
 				},
 				"annotations": map[string]string{
 					"opendatahub.io/dashboard-feature-visibility": "[]",
@@ -523,7 +543,7 @@ func applyCohortRemaining(reservations []userReservation) error {
 func removeStaleReservations(activeUsers map[string]bool) error {
 	items, err := k8sListWithLabel(
 		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		"rhai-tmm.dev/until",
+		labelUntil,
 	)
 	if err != nil {
 		return fmt.Errorf("listing labeled ClusterQueues: %w", err)
@@ -537,7 +557,7 @@ func removeStaleReservations(activeUsers map[string]bool) error {
 		ns := namespaceForCQ(item.Name, item.Labels)
 
 		// Already draining — check if ready to finalize
-		if item.Labels["rhai-tmm.dev/draining"] == "true" {
+		if labelValue(item.Labels, labelDraining) == "true" {
 			finalizeDrainedClusterQueue(item)
 			continue
 		}
@@ -562,7 +582,7 @@ func cleanExpiredReservations() error {
 
 	items, err := k8sListWithLabel(
 		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		"rhai-tmm.dev/until",
+		labelUntil,
 	)
 	if err != nil {
 		return fmt.Errorf("listing labeled ClusterQueues: %w", err)
@@ -571,7 +591,7 @@ func cleanExpiredReservations() error {
 	// Also find draining CQs that may have lost their until label
 	drainingItems, err := k8sListWithLabel(
 		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		"rhai-tmm.dev/draining",
+		labelDraining,
 	)
 	if err == nil {
 		seen := map[string]bool{}
@@ -588,7 +608,7 @@ func cleanExpiredReservations() error {
 	var expired, active, draining int
 	for _, item := range items {
 		// Already draining — check if ready to finalize
-		if item.Labels["rhai-tmm.dev/draining"] == "true" {
+		if labelValue(item.Labels, labelDraining) == "true" {
 			if finalizeDrainedClusterQueue(item) {
 				expired++
 			} else {
@@ -597,8 +617,8 @@ func cleanExpiredReservations() error {
 			continue
 		}
 
-		untilStr, ok := item.Labels["rhai-tmm.dev/until"]
-		if !ok {
+		untilStr := labelValue(item.Labels, labelUntil)
+		if untilStr == "" {
 			continue
 		}
 		until, err := strconv.ParseInt(untilStr, 10, 64)
@@ -653,7 +673,7 @@ func getClusterQueueWorkloadCount(name string) int {
 // namespace. Falls back to stripping the "system-" prefix for system CQs
 // missing the label.
 func namespaceForCQ(name string, labels map[string]string) string {
-	if ns, ok := labels["rhai-tmm.dev/namespace"]; ok && ns != "" {
+	if ns := labelValue(labels, labelNamespace); ns != "" {
 		return ns
 	}
 	if ns, ok := strings.CutPrefix(name, "system-"); ok {
@@ -668,8 +688,8 @@ func drainClusterQueue(cqName, ns string) {
 	nowStr := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 
 	labels := map[string]string{
-		"rhai-tmm.dev/draining":    "true",
-		"rhai-tmm.dev/drain-start": nowStr,
+		labelDraining:   "true",
+		labelDrainStart: nowStr,
 	}
 	// Preserve the until label so cleanExpiredReservations can still find this CQ
 	body, err := K8sGet(fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", cqName))
@@ -680,8 +700,8 @@ func drainClusterQueue(cqName, ns string) {
 			} `json:"metadata"`
 		}
 		if json.Unmarshal(body, &existing) == nil {
-			if v, ok := existing.Metadata.Labels["rhai-tmm.dev/until"]; ok {
-				labels["rhai-tmm.dev/until"] = v
+			if v := labelValue(existing.Metadata.Labels, labelUntil); v != "" {
+				labels[labelUntil] = v
 			}
 		}
 	}
@@ -705,7 +725,7 @@ func drainClusterQueue(cqName, ns string) {
 	// Delete LocalQueue and HardwareProfiles immediately to block new submissions
 	hpItems, err := k8sListWithLabel(
 		fmt.Sprintf("/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles", ns),
-		"rhai-tmm.dev/until",
+		labelUntil,
 	)
 	if err == nil {
 		for _, hp := range hpItems {
@@ -743,7 +763,7 @@ func finalizeDrainedClusterQueue(item k8sResourceItem) bool {
 	}
 
 	// Check drain timeout
-	drainStartStr := item.Labels["rhai-tmm.dev/drain-start"]
+	drainStartStr := labelValue(item.Labels, labelDrainStart)
 	if drainStartStr != "" {
 		drainStart, err := strconv.ParseInt(drainStartStr, 10, 64)
 		if err == nil && time.Now().UTC().Unix()-drainStart > drainTimeoutSeconds {
@@ -764,7 +784,7 @@ func finalizeDrainedClusterQueue(item k8sResourceItem) bool {
 func deleteUserReservationResources(cqName, ns string) {
 	hpItems, err := k8sListWithLabel(
 		fmt.Sprintf("/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles", ns),
-		"rhai-tmm.dev/until",
+		labelUntil,
 	)
 	if err == nil {
 		for _, hp := range hpItems {
@@ -846,7 +866,30 @@ type k8sResourceItem struct {
 	Labels    map[string]string
 }
 
+// k8sListWithLabel lists objects carrying the plugin label labelKey, including
+// objects that still carry its legacy-prefixed form.
 func k8sListWithLabel(basePath, labelKey string) ([]k8sResourceItem, error) {
+	items, err := k8sListBySelector(basePath, labelKey)
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := k8sListBySelector(basePath, legacyLabelPrefix+strings.TrimPrefix(labelKey, labelPrefix))
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(items))
+	for _, item := range items {
+		seen[item.Namespace+"/"+item.Name] = true
+	}
+	for _, item := range legacy {
+		if !seen[item.Namespace+"/"+item.Name] {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+func k8sListBySelector(basePath, labelKey string) ([]k8sResourceItem, error) {
 	path := fmt.Sprintf("%s?labelSelector=%s", basePath, url.QueryEscape(labelKey))
 	body, err := K8sGet(path)
 	if err != nil {

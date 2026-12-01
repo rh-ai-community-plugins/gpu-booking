@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 func setupTestDB(t *testing.T) {

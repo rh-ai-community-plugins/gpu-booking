@@ -4,7 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func PreemptedWorkloadsHandler(w http.ResponseWriter, r *http.Request) {

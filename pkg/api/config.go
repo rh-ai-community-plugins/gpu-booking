@@ -3,7 +3,7 @@ package api
 import (
 	"net/http"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 var BookingWindowDays = 30

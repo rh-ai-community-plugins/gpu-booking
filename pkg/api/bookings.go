@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 // namespaceExistsFn verifies a namespace exists in the cluster for system

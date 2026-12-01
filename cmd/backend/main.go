@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/api"
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
 	"github.com/gorilla/mux"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/api"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func main() {
@@ -24,11 +24,7 @@ func main() {
 	// Database path
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
-		dataDir := os.Getenv("SKILLS_DATA_DIR")
-		if dataDir == "" {
-			dataDir = "/app/data"
-		}
-		dbPath = filepath.Join(dataDir, "bookings.db")
+		dbPath = "/app/data/bookings.db"
 	}
 
 	// Booking window

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 func setupTestDB(t *testing.T) {
@@ -381,9 +381,14 @@ func TestNamespaceForCQ(t *testing.T) {
 		t.Errorf("namespaceForCQ(user CQ) = %q, want user-alice", got)
 	}
 
-	// System CQ: namespace from the rhai-tmm.dev/namespace label
-	if got := namespaceForCQ("system-demo-maas", map[string]string{"rhai-tmm.dev/namespace": "demo-maas"}); got != "demo-maas" {
+	// System CQ: namespace from the namespace label
+	if got := namespaceForCQ("system-maas", map[string]string{labelNamespace: "demo-maas"}); got != "demo-maas" {
 		t.Errorf("namespaceForCQ(system CQ, label) = %q, want demo-maas", got)
+	}
+
+	// System CQ created by an earlier release: legacy label still honored
+	if got := namespaceForCQ("system-maas", map[string]string{"rhai-tmm.dev/namespace": "demo-maas"}); got != "demo-maas" {
+		t.Errorf("namespaceForCQ(system CQ, legacy label) = %q, want demo-maas", got)
 	}
 
 	// System CQ without label: falls back to prefix strip
@@ -522,5 +527,63 @@ func TestApplyUserReservation_SystemLQClusterQueue(t *testing.T) {
 	spec = lq["spec"].(map[string]any)
 	if got := spec["clusterQueue"]; got != "user-alice" {
 		t.Errorf("user LQ clusterQueue = %q, want user-alice", got)
+	}
+}
+
+func TestK8sListWithLabel_IncludesLegacyLabel(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("labelSelector") {
+		case labelUntil:
+			w.Write([]byte(`{"items":[{"metadata":{"name":"user-alice","labels":{"gpubooking.openshift.io/until":"1"}}},
+				{"metadata":{"name":"user-both","labels":{"gpubooking.openshift.io/until":"2","rhai-tmm.dev/until":"2"}}}]}`))
+		case "rhai-tmm.dev/until":
+			w.Write([]byte(`{"items":[{"metadata":{"name":"user-bob","labels":{"rhai-tmm.dev/until":"3"}}},
+				{"metadata":{"name":"user-both","labels":{"gpubooking.openshift.io/until":"2","rhai-tmm.dev/until":"2"}}}]}`))
+		default:
+			t.Errorf("unexpected labelSelector %q", r.URL.Query().Get("labelSelector"))
+			w.Write([]byte(`{"items":[]}`))
+		}
+	}))
+	defer ts.Close()
+
+	origHost, origToken, origClient := k8sHost, k8sToken, k8sHTTPClient
+	k8sHost, k8sToken, k8sHTTPClient = ts.URL, "test-token", ts.Client()
+	defer func() { k8sHost, k8sToken, k8sHTTPClient = origHost, origToken, origClient }()
+
+	items, err := k8sListWithLabel("/apis/kueue.x-k8s.io/v1beta1/clusterqueues", labelUntil)
+	if err != nil {
+		t.Fatalf("k8sListWithLabel: %v", err)
+	}
+	got := map[string]string{}
+	for _, item := range items {
+		got[item.Name] = labelValue(item.Labels, labelUntil)
+	}
+	want := map[string]string{"user-alice": "1", "user-both": "2", "user-bob": "3"}
+	if len(items) != len(want) {
+		t.Fatalf("got %d items (%v), want %d", len(items), got, len(want))
+	}
+	for name, until := range want {
+		if got[name] != until {
+			t.Errorf("%s: until = %q, want %q", name, got[name], until)
+		}
+	}
+}
+
+func TestNamespaceOwner(t *testing.T) {
+	tests := []struct {
+		name string
+		meta k8sNamespaceMetadata
+		want string
+	}{
+		{"owner label", k8sNamespaceMetadata{Labels: map[string]string{labelOwner: "alice"}, Annotations: map[string]string{"openshift.io/requester": "bob"}}, "alice"},
+		{"legacy owner label", k8sNamespaceMetadata{Labels: map[string]string{"rhai-tmm.dev/owner": "alice"}}, "alice"},
+		{"openshift requester", k8sNamespaceMetadata{Annotations: map[string]string{"openshift.io/requester": "bob"}}, "bob"},
+		{"namespace name", k8sNamespaceMetadata{}, "team-ns"},
+	}
+	for _, tt := range tests {
+		if got := namespaceOwner("team-ns", tt.meta); got != tt.want {
+			t.Errorf("%s: namespaceOwner = %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

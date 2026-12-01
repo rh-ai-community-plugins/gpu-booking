@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 // Kubernetes API types for LocalQueue and Namespace
@@ -57,8 +57,9 @@ type k8sNamespace struct {
 }
 
 type k8sNamespaceMetadata struct {
-	Name   string            `json:"name"`
-	Labels map[string]string `json:"labels"`
+	Name        string            `json:"name"`
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
 }
 
 type resourceUsage struct {
@@ -330,11 +331,20 @@ func getNamespaceRequester(ns string) (string, error) {
 	if err := json.Unmarshal(body, &namespace); err != nil {
 		return "", fmt.Errorf("parsing namespace: %w", err)
 	}
-	owner := namespace.Metadata.Labels["rhai-tmm.dev/owner"]
-	if owner == "" {
-		return ns, nil
+	return namespaceOwner(ns, namespace.Metadata), nil
+}
+
+// namespaceOwner picks the display owner of a namespace: the plugin's owner
+// label, then the requester OpenShift records on self-provisioned projects,
+// then the namespace name.
+func namespaceOwner(ns string, meta k8sNamespaceMetadata) string {
+	if owner := labelValue(meta.Labels, labelOwner); owner != "" {
+		return owner
 	}
-	return owner, nil
+	if requester := meta.Annotations["openshift.io/requester"]; requester != "" {
+		return requester
+	}
+	return ns
 }
 
 func K8sGet(path string) ([]byte, error) {

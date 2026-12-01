@@ -100,7 +100,7 @@ Your workloads submitted to the `reserved` LocalQueue are protected from preempt
 
 ### Reservation expiry
 
-Reservations use the `rhai-tmm.dev/until` label with a UTC timestamp derived from the latest `end_hour` across your bookings for the day. Full day bookings expire at midnight UTC (00:00 next day). Hourly bookings expire at their specified end hour.
+Reservations use the `gpubooking.openshift.io/until` label with a UTC timestamp derived from the latest `end_hour` across your bookings for the day. Full day bookings expire at midnight UTC (00:00 next day). Hourly bookings expire at their specified end hour.
 
 ---
 

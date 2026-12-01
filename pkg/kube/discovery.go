@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 var (
@@ -34,7 +34,6 @@ type discoveredNode struct {
 type discoveredFlavor struct {
 	Name       string
 	NodeLabels map[string]string
-	Labels     map[string]string
 }
 
 type DiscoveryResult struct {
@@ -197,8 +196,7 @@ func discoverResourceFlavors() ([]discoveredFlavor, error) {
 	var flavorList struct {
 		Items []struct {
 			Metadata struct {
-				Name   string            `json:"name"`
-				Labels map[string]string `json:"labels"`
+				Name string `json:"name"`
 			} `json:"metadata"`
 			Spec struct {
 				NodeLabels map[string]string `json:"nodeLabels"`
@@ -214,7 +212,6 @@ func discoverResourceFlavors() ([]discoveredFlavor, error) {
 		flavors = append(flavors, discoveredFlavor{
 			Name:       item.Metadata.Name,
 			NodeLabels: item.Spec.NodeLabels,
-			Labels:     item.Metadata.Labels,
 		})
 	}
 	return flavors, nil
@@ -231,7 +228,7 @@ func matchFlavorToNodes(flavors []discoveredFlavor, nodes []discoveredNode) stri
 			continue
 		}
 		if len(f.NodeLabels) == 0 {
-			if wildcard == "" || f.Labels["gpu-config-plugin.openshift.io/managed"] == "true" {
+			if wildcard == "" {
 				wildcard = f.Name
 			}
 			continue

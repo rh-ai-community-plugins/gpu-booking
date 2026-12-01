@@ -207,22 +207,20 @@ HardwareProfiles, the plugin — works identically against simulated GPUs.
 
 ## 5. User namespaces and labels
 
-The plugin books quota **for namespaces**. Users get a `user-<username>` namespace (created by
-the plugin on first booking, or pre-provisioned by GitOps), and shared namespaces can hold
+The plugin books quota **for namespaces**. Each user needs a `user-<username>` namespace,
+pre-provisioned by an admin or GitOps (the plugin does not create namespaces), and shared namespaces can hold
 admin-created *system bookings*. Label every managed namespace so the dashboard and Kueue treat
 it correctly:
 
 | Label | Value | Purpose |
 |---|---|---|
 | `opendatahub.io/dashboard` | `"true"` | Namespace appears in the RHOAI/ODH dashboard |
-| `kueue-managed` | `"true"` | Marks the namespace as Kueue-managed |
-| `kueue.openshift.io/managed` | `"true"` | Same, for tooling that uses the fully-qualified form |
-| `rhai-tmm.dev/owner` | `<owner name>` | Optional — shown as the booking owner in the UI |
+| `kueue.openshift.io/managed` | `"true"` | Marks the namespace as Kueue-managed |
+| `gpubooking.openshift.io/owner` | `<owner name>` | Optional — shown as the booking owner in the UI (defaults to the `openshift.io/requester` annotation, then the namespace name) |
 
 ```bash
 oc label namespace user-alice \
   opendatahub.io/dashboard=true \
-  kueue-managed=true \
   kueue.openshift.io/managed=true
 ```
 

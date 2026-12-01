@@ -115,7 +115,7 @@ spec:
   cohort: unreserved
   namespaceSelector:
     matchLabels:
-      rhai-tmm.dev/clusterqueues: h200-priority
+      example.com/priority-queue: "true"
   preemption:
     borrowWithinCohort:
       policy: LowerPriority
@@ -201,7 +201,7 @@ kind: ClusterQueue
 metadata:
   name: user-alice
   labels:
-    rhai-tmm.dev/until: "1764729600"   # booking end, unix seconds — drives expiry
+    gpubooking.openshift.io/until: "1764729600"   # booking end, unix seconds — drives expiry
 spec:
   cohort: unreserved
   namespaceSelector:
@@ -230,7 +230,7 @@ spec:
 
 CPU/memory follow the GPU config's *share* model: each resource type has a `gpuEquivalent`
 share (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), and the quota is `share × totalCPU/memory`,
-with floors of 2 CPU / 8Gi. The user's namespace is created if it does not exist yet.
+with floors of 2 CPU / 8Gi. The user's namespace must already exist: the plugin does not create namespaces.
 
 **2. LocalQueue `reserved`** in `user-alice`, pointing at `user-alice`.
 
@@ -241,11 +241,11 @@ launcher to land on their protected quota.
 **System bookings** (admin-created for an existing namespace such as a shared model-serving
 project) follow the same pattern but target the namespace directly: ClusterQueue
 `system-<namespace>`, a `reserved` LocalQueue and `reserved-<resource>` HardwareProfiles inside
-the target namespace, plus a `rhai-tmm.dev/namespace` label on the ClusterQueue for cleanup.
+the target namespace, plus a `gpubooking.openshift.io/namespace` label on the ClusterQueue for cleanup.
 
 ### Expiry and cleanup
 
-Every plugin-created object carries a `rhai-tmm.dev/until` label (unix timestamp of the last
+Every plugin-created object carries a `gpubooking.openshift.io/until` label (unix timestamp of the last
 booked slot). A cleaner loop every 2 minutes:
 
 1. Drops reservations whose active window has passed and recomputes the `unreserved` Cohort with

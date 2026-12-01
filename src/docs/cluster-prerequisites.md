@@ -57,17 +57,16 @@ Bookings reserve quota **for namespaces**. Label every managed namespace:
 ```bash
 oc label namespace user-alice \
   opendatahub.io/dashboard=true \
-  kueue-managed=true \
   kueue.openshift.io/managed=true
 ```
 
 | Label | Purpose |
 |-------|---------|
 | `opendatahub.io/dashboard: "true"` | Namespace appears in the RHOAI/ODH dashboard |
-| `kueue-managed` / `kueue.openshift.io/managed: "true"` | Marks the namespace as Kueue-managed |
-| `rhai-tmm.dev/owner` | Optional — booking owner display name |
+| `kueue.openshift.io/managed: "true"` | Marks the namespace as Kueue-managed |
+| `gpubooking.openshift.io/owner` | Optional — booking owner display name (defaults to the `openshift.io/requester` annotation, then the namespace name) |
 
-The plugin creates a `user-<username>` namespace automatically on a user's first booking if it doesn't exist.
+Each user needs a `user-<username>` namespace before booking — the plugin does not create namespaces.
 
 ## Verify before installing
 

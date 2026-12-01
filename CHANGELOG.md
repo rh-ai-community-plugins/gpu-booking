@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Labels on plugin-managed Kueue ClusterQueues, LocalQueues and HardwareProfiles now use the
+  `gpubooking.openshift.io/` prefix instead of `rhai-tmm.dev/` (`until`, `namespace`,
+  `draining`, `drain-start`). Active reservations are relabeled on the next sync; objects
+  with the old labels are still found and cleaned up.
+- The booking owner of a namespace now comes from the `gpubooking.openshift.io/owner` label,
+  then the `openshift.io/requester` annotation, then the namespace name. The legacy
+  `rhai-tmm.dev/owner` label is still read.
+- Go module path is now `github.com/rh-ai-community-plugins/gpu-booking`.
+- Documentation drops the site-specific `kueue-managed` namespace label and no longer claims
+  the plugin creates user namespaces.
+
+### Removed
+
+- `SKILLS_DATA_DIR` environment variable (use `DB_PATH`).
+- Argo CD annotations on plugin-created LocalQueues, and the
+  `gpu-config-plugin.openshift.io/managed` ResourceFlavor preference in GPU discovery.
+
 ## [0.2.0] - 2026-12-01
 
 ### Added

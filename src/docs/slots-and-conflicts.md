@@ -69,7 +69,7 @@ Bookings have hour-aware expiry times based on the `end_hour` field:
 | Full day (end_hour=24) | 00:00 UTC the following day |
 | Custom hours (e.g. end_hour=18) | 18:00 UTC on the booking date |
 
-When a user has multiple bookings on the same day, the reservation's `rhai-tmm.dev/until` label uses the latest `end_hour` across all their bookings.
+When a user has multiple bookings on the same day, the reservation's `gpubooking.openshift.io/until` label uses the latest `end_hour` across all their bookings.
 
 Once a booking expires, the associated Kubernetes reservation resources (ClusterQueue, LocalQueue, HardwareProfile) are cleaned up automatically by the reservation cleaner (runs every 10 minutes).
 

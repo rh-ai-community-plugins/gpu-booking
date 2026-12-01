@@ -15,7 +15,7 @@ Cluster components (the backend's ServiceAccount permissions are created automat
 - **Red Hat OpenShift AI (or ODH)** — with the dashboard running
 - **Kueue** — must be installed on the cluster for GPU quota reservations (`kueue-operator`, channel `stable-v1.4`)
 - **GPU capacity** — GPU nodes with `nvidia.com/gpu` (and optional MIG) allocatable, via the NVIDIA GPU Operator + NFD
-- **User namespaces** — labeled `opendatahub.io/dashboard=true` and `kueue-managed=true`
+- **User namespaces** — labeled `opendatahub.io/dashboard=true` and `kueue.openshift.io/managed=true`
 
 > **Full setup guide:** [Cluster Prerequisites](../setup/PREREQUISITES.md) walks through each component — Kueue installation, GPU node preparation, namespace labels — with a verification checklist. The plugin must be installed **last**.
 
