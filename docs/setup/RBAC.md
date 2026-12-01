@@ -46,13 +46,13 @@ The Helm chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding
 | `kueue.x-k8s.io` | `cohorts` | `get, create, patch` | Shrink/restore the `unreserved` cohort |
 | `kueue.x-k8s.io` | `workloads` | `list` | Auto-bookings from live usage; preemption banner |
 | `kueue.x-k8s.io` | `resourceflavors` | `list` | Resolve the flavor used in quotas |
-| `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, patch, delete` | `reserved-*` profiles for workbench launches |
+| `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, create, patch, delete` | `reserved-*` profiles for workbench launches |
 | `""` (core) | `nodes` | `list` | GPU/MIG discovery from node allocatable |
-| `""` (core) | `namespaces` | `get` | Verify/create `user-<username>` namespaces |
+| `""` (core) | `namespaces` | `get` | Check system booking namespaces exist; read the owner label |
 
 Notes:
 
-- **`create` on ClusterQueues/LocalQueues/Cohorts is required for server-side apply** — the
+- **`create` on ClusterQueues/LocalQueues/Cohorts/HardwareProfiles is required for server-side apply** — the
   sync uses `PATCH apply-patch+yaml`, which needs create rights for objects that do not exist
   yet.
 - **Cluster-scoped is inherent**: ClusterQueues, Cohorts and ResourceFlavors are cluster-scoped
@@ -88,12 +88,12 @@ from the TokenReview, so group bindings are the idiomatic path):
 # Admins: full admin dashboard, system bookings, delete-any
 oc create clusterrolebinding gpu-booking-admins \
   --clusterrole=gpu-booking-admin \
-  --group=rhdp-ai-bu-gpu-cluster-admins
+  --group=<gpu-admins-group>
 
 # Regular users
 oc create clusterrolebinding gpu-booking-users \
   --clusterrole=gpu-booking-user \
-  --group=rhdp-ai-bu-gpu-cluster-users
+  --group=<gpu-users-group>
 ```
 
 Without an `admin` binding nobody sees the Admin Dashboard — the SubjectAccessReview returns
@@ -101,9 +101,8 @@ Without an `admin` binding nobody sees the Admin Dashboard — the SubjectAccess
 
 ## Recommended supporting roles
 
-Users interacting with workloads and queues benefit from read access to Kueue state. These are
-the roles the production reference deployment ships (independent of the plugin, useful for any
-Kueue cluster):
+Users interacting with workloads and queues benefit from read access to Kueue state. These roles
+are independent of the plugin and useful on any Kueue cluster:
 
 **`kueue-cluster-visibility`** — cluster-wide read-only view of queues, bound to the user group:
 
@@ -130,13 +129,13 @@ roleRef:
   name: kueue-cluster-visibility
 subjects:
   - kind: Group
-    name: rhdp-ai-bu-gpu-cluster-users
+    name: <gpu-users-group>
     apiGroup: rbac.authorization.k8s.io
 ```
 
 **`kueue-user-ns`** — namespace-scoped variant (LocalQueues/Workloads + pending-workload
-visibility), bound via `RoleBinding` in each user namespace. The production deployment binds it
-automatically in every `user-<username>` namespace.
+visibility), bound via `RoleBinding` in each user namespace, for example when you
+[onboard a user](CONFIGURE.md#3-onboard-a-user).
 
 Do **not** grant end users write access to ClusterQueues or Cohorts — the plugin's ServiceAccount
 is the only writer, which keeps the cohort math consistent.
@@ -144,14 +143,13 @@ is the only writer, which keeps the cohort math consistent.
 ## Optional guardrail: block manual queue mutation
 
 If users have broad edit rights in their namespaces (e.g. `admin`), a
-ValidatingAdmissionPolicy can stop anyone but cluster-admins from mutating the shared Kueue
-objects — this is what the production reference deployment enforces:
+ValidatingAdmissionPolicy can stop them from mutating the shared Kueue objects:
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
-  name: blastwall-kueue-admin-only
+  name: gpu-booking-protect-clusterqueues
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -162,15 +160,15 @@ spec:
         resources: ["clusterqueues"]
   validations:
     - expression: |
-        !request.userInfo.groups.exists(g, g == 'rhdp-ai-bu-gpu-cluster-users')
-      message: "ClusterQueues are managed by the GPU Booking plugin (GitOps)."
+        !request.userInfo.groups.exists(g, g == '<gpu-users-group>')
+      message: "ClusterQueues are managed by the GPU Booking plugin."
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
-  name: blastwall-kueue-admin-only
+  name: gpu-booking-protect-clusterqueues
 spec:
-  policyName: blastwall-kueue-admin-only
+  policyName: gpu-booking-protect-clusterqueues
   validationActions: [Deny]
 ```
 

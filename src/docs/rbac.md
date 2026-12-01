@@ -60,7 +60,7 @@ oc create clusterrolebinding gpu-booking-users \
 
 ## Recommended: Kueue visibility for users
 
-Users who submit workloads benefit from read access to queue state. The production reference deployment ships a `kueue-cluster-visibility` ClusterRole — `get, list, watch` on `clusterqueues`, `localqueues`, `cohorts`, `workloads` and `resourceflavors` (plus status `get`), bound to the user group — and a namespace-scoped `kueue-user-ns` variant for LocalQueue/Workload detail. Full YAML is in the repository: `docs/setup/RBAC.md`.
+Users who submit workloads benefit from read access to queue state. A useful pattern is a `kueue-cluster-visibility` ClusterRole — `get, list, watch` on `clusterqueues`, `localqueues`, `cohorts`, `workloads` and `resourceflavors` (plus status `get`), bound to the user group — and a namespace-scoped `kueue-user-ns` variant for LocalQueue/Workload detail. Full YAML is in the repository: `docs/setup/RBAC.md`.
 
 Do **not** give end users write access to ClusterQueues or Cohorts — the backend's ServiceAccount is the only writer, keeping the cohort quota math consistent.
 

@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Go module path is now `github.com/rh-ai-community-plugins/gpu-booking`.
 - Documentation drops the site-specific `kueue-managed` namespace label and no longer claims
   the plugin creates user namespaces.
+- Installation docs rewritten as step-by-step commands: a README quick start, a reworked
+  install guide (registration script that keeps other plugins, upgrade, uninstall), a new
+  [Configure GPU Queues and User Namespaces](docs/setup/CONFIGURE.md) guide, and a check-first
+  prerequisites page. Site-specific group names and examples removed from the RBAC guide.
 
 ### Removed
 
