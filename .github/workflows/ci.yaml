@@ -1,0 +1,116 @@
+# CI: validate on every PR and push; publish to Quay on main and on release tags.
+#
+#   pull_request    → validate + build both images (no push)
+#   push to main    → validate + push images tagged `latest` and `sha-<short>`
+#   push tag vX.Y.Z → validate + push images tagged `X.Y.Z` + push the Helm chart
+#
+# Required repository secrets (Quay robot account with write access to
+# quay.io/rh-ai-community-plugins/{gpu-booking,gpu-booking-bff,gpu-booking-chart}):
+#   QUAY_USERNAME, QUAY_PASSWORD
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  REGISTRY: quay.io/rh-ai-community-plugins
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: azure/setup-helm@v4
+
+      - name: Check release tag matches package.json, chart and plugin versions
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          test "${GITHUB_REF_NAME}" = "v${version}" || { echo "::error::tag ${GITHUB_REF_NAME} != package.json v${version}"; exit 1; }
+          grep -qx "version: ${version}" chart/Chart.yaml || { echo "::error::chart/Chart.yaml is not at ${version}; run scripts/sync-chart-version.js"; exit 1; }
+          grep -qx "version: ${version}" plugin.yaml || { echo "::error::plugin.yaml is not at ${version}; run scripts/sync-chart-version.js"; exit 1; }
+
+      - run: npm ci
+      - run: make validate
+
+  images:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: gpu-booking
+            file: Containerfile
+          - name: gpu-booking-bff
+            file: Containerfile.bff
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: docker/setup-buildx-action@v3
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ matrix.name }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=sha,enable={{is_default_branch}}
+
+      - name: Log in to Quay
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: quay.io
+          username: ${{ secrets.QUAY_USERNAME }}
+          password: ${{ secrets.QUAY_PASSWORD }}
+
+      # ponytail: linux/amd64 only. Add linux/arm64 (plus docker/setup-qemu-action)
+      # if ARM clusters need it; the CGO backend build is slow under emulation.
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          platforms: linux/amd64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  chart:
+    needs: images
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+
+      - name: Log in to Quay
+        env:
+          QUAY_USERNAME: ${{ secrets.QUAY_USERNAME }}
+          QUAY_PASSWORD: ${{ secrets.QUAY_PASSWORD }}
+        run: echo "${QUAY_PASSWORD}" | helm registry login quay.io --username "${QUAY_USERNAME}" --password-stdin
+
+      - run: make chart-push REGISTRY=${{ env.REGISTRY }}
