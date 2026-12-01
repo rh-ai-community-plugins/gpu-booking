@@ -215,5 +215,6 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`) |
 | `gpuDiscovery.intervalSeconds` | `600` | Discovery re-scan interval (seconds) |
 | `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
+| `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off |
 
 For the complete list, see [`chart/values.yaml`](../../chart/values.yaml).

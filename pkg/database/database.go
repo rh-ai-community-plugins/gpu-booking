@@ -200,6 +200,7 @@ type gpuConfigFile struct {
 	Resources   []GPUResourceSpec `json:"resources"`
 	TotalCPU    int               `json:"totalCpu"`
 	TotalMemory int               `json:"totalMemory"`
+	FlavorName  string            `json:"flavorName"`
 }
 
 func LoadConfigFromFile(path string) error {
@@ -226,6 +227,9 @@ func LoadConfigFromFile(path string) error {
 	}
 	if fileCfg.TotalMemory > 0 {
 		updated.TotalMemory = fileCfg.TotalMemory
+	}
+	if fileCfg.FlavorName != "" {
+		updated.FlavorName = fileCfg.FlavorName
 	}
 	gpuConfig.Store(updated)
 	return nil

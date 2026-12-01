@@ -44,7 +44,8 @@ EOF
 
 > **Flavor name:** with GPU discovery (the default) any name works; the plugin picks the flavor
 > whose `nodeLabels` match the GPU nodes. With a static GPU config (`gpuDiscovery.enabled=false`)
-> the plugin always uses `h200`, so name the flavor `h200` instead.
+> the plugin uses `gpuConfig.flavorName` from the chart values (default `h200`): install with
+> `--set gpuConfig.flavorName=gpu`.
 
 ## 2. Create the `unreserved` ClusterQueue
 

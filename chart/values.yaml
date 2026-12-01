@@ -66,6 +66,8 @@ gpuDiscovery:
 
 # Static GPU resource config — only rendered when gpuDiscovery.enabled is false
 gpuConfig:
+  # Name of the Kueue ResourceFlavor used on every quota line the plugin creates
+  flavorName: "h200"
   resources:
     - name: "H200 Full GPU"
       type: "nvidia.com/gpu"

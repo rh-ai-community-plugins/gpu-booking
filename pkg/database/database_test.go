@@ -214,7 +214,8 @@ func TestLoadConfigFromFile(t *testing.T) {
 			{"name": "Test GPU", "type": "test/gpu", "count": 4, "share": 0.125, "gpuEquivalent": 2.0}
 		],
 		"totalCpu": 128,
-		"totalMemory": 2048
+		"totalMemory": 2048,
+		"flavorName": "gpu"
 	}`
 	if err := os.WriteFile(cfgPath, []byte(content), 0644); err != nil {
 		t.Fatalf("write config: %v", err)
@@ -233,6 +234,9 @@ func TestLoadConfigFromFile(t *testing.T) {
 	}
 	if cfg.TotalMemory != 2048 {
 		t.Errorf("TotalMemory = %d, want 2048", cfg.TotalMemory)
+	}
+	if got := FlavorName(); got != "gpu" {
+		t.Errorf("FlavorName() = %q, want gpu", got)
 	}
 }
 

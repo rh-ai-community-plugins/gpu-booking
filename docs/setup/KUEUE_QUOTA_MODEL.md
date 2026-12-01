@@ -83,7 +83,8 @@ spec:
 
 The plugin uses one flavor on every quota line it creates. With GPU discovery (the default) it
 picks the flavor whose `nodeLabels` match the GPU nodes, else the first flavor without node labels
-other than `default-flavor`, else `h200`. With a static GPU config it always uses `h200`. A plain
+other than `default-flavor`, else `h200`. With a static GPU config it uses
+`gpuConfig.flavorName` from the chart values (default `h200`). A plain
 `default-flavor` (no node labels) is typically reserved for CPU-only queues.
 
 ### ClusterQueues
@@ -280,8 +281,8 @@ ArgoCD over the shared objects, add an `ignoreDifferences` on `/spec/resourceGro
 `ClusterQueue`/`Cohort` so syncs don't revert the quota the plugin subtracts for reservations.
 
 On clusters where Kueue quota (rather than live node discovery) is the source of truth, set
-`gpuDiscovery.enabled=false` and provide the resource list in the chart's `gpuConfig` value. The
-flavor must then be named `h200`.
+`gpuDiscovery.enabled=false` and provide the resource list and flavor name in the chart's
+`gpuConfig` value (`resources`, `totalCpu`, `totalMemory`, `flavorName`).
 
 ---
 

@@ -79,7 +79,7 @@ spec:
       effect: NoSchedule
 ```
 
-With GPU discovery (the default), the app uses the flavor whose node labels match the GPU nodes. With a static GPU configuration it uses **`h200`**.
+With GPU discovery (the default), the app uses the flavor whose node labels match the GPU nodes. With a static GPU configuration it uses the configured `flavorName` (default **`h200`**).
 
 ## Static (GitOps) vs dynamic provisioning
 

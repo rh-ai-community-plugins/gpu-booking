@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `flavorName` in the static GPU config (`gpuConfig.flavorName` chart value, default `h200`):
+  the Kueue ResourceFlavor used when GPU discovery is off. It was hard-coded to `h200` before.
+
 ### Changed
 
 - Labels on plugin-managed Kueue ClusterQueues, LocalQueues and HardwareProfiles now use the
