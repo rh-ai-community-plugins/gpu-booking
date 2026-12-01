@@ -232,7 +232,7 @@ describe('totalGpuEquivalents', () => {
 
 describe('getResourceColor', () => {
   it('returns known color for nvidia.com/gpu', () => {
-    expect(getResourceColor('nvidia.com/gpu')).toBe('#0066CC');
+    expect(getResourceColor('nvidia.com/gpu')).toBe('#2F7FD6');
   });
 
   it('returns consistent color for unknown resource type', () => {

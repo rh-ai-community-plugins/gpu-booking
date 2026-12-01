@@ -317,7 +317,7 @@ const AdminPage: React.FC = () => {
 
           {/* Source filter */}
           <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginRight: '4px' }}>Source:</span>
+            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)', marginRight: '4px' }}>Source:</span>
             {(['all', 'reserved', 'consumed', 'external'] as const).map((s) => (
               <Button
                 key={s}
@@ -350,7 +350,7 @@ const AdminPage: React.FC = () => {
                 </Button>
               </ToolbarItem>
               <ToolbarItem>
-                <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                   {filtered.length} of {data?.total ?? 0} bookings
                 </span>
               </ToolbarItem>

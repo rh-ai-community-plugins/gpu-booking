@@ -20,7 +20,7 @@ The configuration updates automatically every 5 minutes. Administrators can also
 
 ## Available Resources
 
-The resource cards at the top of the booking page show all GPU types discovered in your cluster. The exact types, counts, and names depend on your cluster's GPU hardware and MIG configuration.
+The toggle bar under the calendar shows all GPU types discovered in your cluster. The exact types, counts, and names depend on your cluster's GPU hardware and MIG configuration.
 
 Common resource types include:
 
@@ -64,27 +64,22 @@ The calendar badges and booking modal show GPU equivalent totals to help you und
 
 ---
 
-## Resource Selector
+## GPU type toggle bar
 
-Switch between resource types using the cards in the header.
-
-![images/resource-selector-detail.png](images/resource-selector-detail.png)
+Switch between resource types using the toggle bar under the calendar. (Screenshots elsewhere in this help predate the toggle bar and are not current.)
 
 ### Multi-select
 
 You can view multiple resource types simultaneously:
 
-- **Click** a card to select it exclusively
-- **Ctrl+click** (or Cmd+click on Mac) to add or remove a resource type from the selection
+- **Click** a type to add it to or remove it from the selection
 - At least one resource type must remain selected
 
-When multiple resources are selected, the booking grid shows a separate table for each resource type, each with its own unit columns and availability counts.
-
-![images/gpu-resources-multiple.png](images/gpu-resources-multiple.png)
+When multiple resources are selected, the booking grid shows a separate table for each resource type, each with its own unit columns and availability counts, and each availability cell names its type.
 
 ### Default selection
 
-The app starts with the first discovered GPU type selected. You can Ctrl+click to add additional resources alongside it.
+The app starts with the first discovered GPU type selected. You can click other types in the toggle bar to add them alongside it.
 
 ---
 

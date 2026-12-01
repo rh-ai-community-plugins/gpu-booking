@@ -47,11 +47,11 @@ The dark header bar at the top shows:
 
 ![images/header.png](images/header.png)
 
-### Resource Selector
+### GPU type toggle bar
 
-Below the header, GPU resource cards let you choose which resource types to display. The cards are populated automatically from the cluster's discovered GPU configuration. Click a card to select it exclusively, or **Ctrl+click** to multi-select multiple resource types. When multiple resources are selected, a separate booking grid is shown for each.
+Under the calendar, a toggle bar lists the GPU types discovered in the cluster, each with its unit count. Click a type to add it to or remove it from the view; at least one type always stays selected. When several types are selected, a separate booking grid is shown for each, and each availability cell names its type.
 
-![images/resource-selector.png](images/resource-selector.png)
+*(The screenshots in this help were taken before the toggle bar replaced the resource cards in the header and are not current.)*
 
 ### Main Content Area
 

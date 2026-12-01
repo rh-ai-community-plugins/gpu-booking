@@ -11,8 +11,10 @@ import {
   ToolbarItem,
   EmptyState,
   EmptyStateBody,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@patternfly/react-core';
-import { SyncIcon, UserIcon, OutlinedQuestionCircleIcon } from '@patternfly/react-icons';
+import { SyncIcon, UserIcon, OutlinedQuestionCircleIcon, MicrochipIcon } from '@patternfly/react-icons';
 import { Link } from 'react-router-dom';
 import { ROUTES } from '~/app/routes';
 import { useAuth } from '../utils/AuthContext';
@@ -27,7 +29,6 @@ import {
   gpuModelSummary,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
-import ResourceSelector from './ResourceSelector';
 import CalendarGrid from './CalendarGrid';
 import GpuUsagePanel from './GpuUsagePanel';
 import BookingGrid from './BookingGrid';
@@ -127,6 +128,15 @@ const BookingPage: React.FC = () => {
     setReserveInit(null);
   };
 
+  // Multi-select toggle; at least one GPU type stays selected.
+  const toggleResource = (type: string, selected: boolean) => {
+    setSelectedResources((prev) => {
+      if (selected) return prev.includes(type) ? prev : [...prev, type];
+      const known = prev.filter((t) => gpuResources.some((r) => r.type === t));
+      return known.length > 1 ? prev.filter((t) => t !== type) : prev;
+    });
+  };
+
   const handleCancel = async (id: string) => {
     setError(null);
     try {
@@ -182,7 +192,9 @@ const BookingPage: React.FC = () => {
     const myBookings = bookings.filter((b) => (b.user === currentUser || b.email === currentUser) && b.source === 'reserved');
     const myDates = Array.from(new Set(myBookings.map((b) => b.date))).sort();
     if (myDates.length === 0) return;
-    const myResourceTypes = Array.from(new Set(myBookings.map((b) => b.resource)));
+    const myResourceTypes = Array.from(new Set(myBookings.map((b) => b.resource)))
+      .filter((t) => gpuResources.some((r) => r.type === t));
+    if (myResourceTypes.length === 0) return;
     setSelectedResources(myResourceTypes);
     const [fy, fm] = myDates[0].split('-').map(Number);
     setViewYear(fy);
@@ -241,11 +253,11 @@ const BookingPage: React.FC = () => {
               <Title headingLevel="h1" size="2xl">
                 GPU Resource Booking
               </Title>
-              <div style={{ color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '8px' }}>
+              <div style={{ color: 'var(--pf-t--global--text--color--subtle)', marginTop: '8px' }}>
                 Reserve GPU resources
                 {gpuModelSummary(gpuResources) && ` — ${gpuModelSummary(gpuResources)}`}
               </div>
-              <div style={{ fontFamily: 'monospace', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, fontSize: '13px', marginTop: '4px' }}>
+              <div style={{ fontFamily: 'monospace', color: 'var(--pf-t--global--text--color--subtle)', fontSize: '13px', marginTop: '4px' }}>
                 {utcNow}
               </div>
             </div>
@@ -318,14 +330,6 @@ const BookingPage: React.FC = () => {
               </ToolbarContent>
             </Toolbar>
           </div>
-
-          <div style={{ marginTop: '24px' }}>
-            <ResourceSelector
-              resources={gpuResources}
-              selectedResources={selectedResources}
-              onSelectionChange={setSelectedResources}
-            />
-          </div>
         </PageSection>
 
         <PageSection>
@@ -371,7 +375,7 @@ const BookingPage: React.FC = () => {
               {selectedDates.length === 0
                 ? 'Click a date to view'
                 : `${selectedDates.length} date${selectedDates.length > 1 ? 's' : ''} selected`}
-              <span style={{ marginLeft: '4px', opacity: 0.7 }}>(Ctrl+click to multi-select, Shift+click for range)</span>
+              <span style={{ marginLeft: '4px', color: 'var(--pf-t--global--text--color--subtle)' }}>(Ctrl+click to multi-select, Shift+click for range)</span>
             </div>
             <Button
               variant="primary"
@@ -382,29 +386,54 @@ const BookingPage: React.FC = () => {
             </Button>
           </div>
 
-          {gridDates.length === 0 ? (
-            <EmptyState>
-              <EmptyStateBody>
-                Click a date in the calendar above to view bookings.
-              </EmptyStateBody>
-            </EmptyState>
-          ) : (
-            selectedResourceObjects.map((resource) => (
-              <BookingGrid
-                key={resource.type}
-                resource={resource}
-                dates={gridDates}
-                bookings={bookings}
-                activeReservations={activeReservations}
-                currentUser={currentUser}
-                confirmCancelId={confirmCancelId}
-                onReserve={handleReserve}
-                onCancel={handleCancel}
-                onEdit={(b) => { setEditBooking(b); setShowBookingModal(true); }}
-                onConfirmCancel={setConfirmCancelId}
-              />
-            ))
-          )}
+          <div style={{ marginBottom: '24px', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: '8px', overflow: 'hidden' }}>
+            <div style={{
+              padding: '12px 16px',
+              backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: '8px 16px',
+            }}>
+              <ToggleGroup aria-label="GPU types to show" style={{ flexWrap: 'wrap' }}>
+                {gpuResources.map((r) => (
+                  <ToggleGroupItem
+                    key={r.type}
+                    icon={<MicrochipIcon />}
+                    text={`${r.name} (${r.count} unit${r.count !== 1 ? 's' : ''})`}
+                    buttonId={`gpu-type-${r.type.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`}
+                    isSelected={selectedResources.includes(r.type)}
+                    onChange={(_e, selected) => toggleResource(r.type, selected)}
+                  />
+                ))}
+              </ToggleGroup>
+            </div>
+
+            {gridDates.length === 0 ? (
+              <EmptyState>
+                <EmptyStateBody>
+                  Click a date in the calendar above to view bookings.
+                </EmptyStateBody>
+              </EmptyState>
+            ) : (
+              selectedResourceObjects.map((resource) => (
+                <BookingGrid
+                  key={resource.type}
+                  resource={resource}
+                  showTypeName={selectedResourceObjects.length > 1}
+                  dates={gridDates}
+                  bookings={bookings}
+                  activeReservations={activeReservations}
+                  currentUser={currentUser}
+                  confirmCancelId={confirmCancelId}
+                  onReserve={handleReserve}
+                  onCancel={handleCancel}
+                  onEdit={(b) => { setEditBooking(b); setShowBookingModal(true); }}
+                  onConfirmCancel={setConfirmCancelId}
+                />
+              ))
+            )}
+          </div>
         </PageSection>
 
         {/* Context menu */}
@@ -434,6 +463,7 @@ const BookingPage: React.FC = () => {
                 padding: '8px 16px',
                 border: 'none',
                 background: 'none',
+                color: 'var(--pf-t--global--text--color--regular)',
                 cursor: 'pointer',
                 fontSize: '14px',
               }}

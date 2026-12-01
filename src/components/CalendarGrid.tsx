@@ -103,7 +103,7 @@ const CalendarGrid: React.FC<CalendarGridProps> = ({
           <Title headingLevel="h2" size="xl">
             {MONTH_NAMES[viewMonth]} {viewYear}
           </Title>
-          <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '2px' }}>
+          <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '2px' }}>
             Booking window: {bookingWindowDays} days from today
           </div>
         </div>

@@ -1,3 +1,20 @@
+/* Booking-state colours, built from PatternFly tokens so they follow the light/dark theme.
+   --gpu-<state> is a fill (3:1 against the white and dark card backgrounds; the light outside-Kueue gold is 2.9:1 on #f2f2f2); --gpu-on-<state> is text drawn on it (4.5:1). */
+:root {
+  --gpu-reserved: var(--pf-t--global--color--nonstatus--red--400);
+  --gpu-external: var(--pf-t--global--color--status--warning--300);
+  --gpu-consumed: var(--pf-t--global--color--status--success--default);
+  --gpu-free: var(--pf-t--global--icon--color--subtle);
+  --gpu-on-reserved: var(--pf-t--global--text--color--status--on-danger--default);
+  --gpu-on-external: var(--pf-t--global--text--color--status--on-warning--default);
+  --gpu-on-consumed: var(--pf-t--global--text--color--status--on-success--default);
+}
+
+.pf-v6-theme-dark {
+  --gpu-reserved: var(--pf-t--global--color--nonstatus--red--300);
+  --gpu-external: var(--pf-t--global--color--status--warning--default);
+}
+
 /* Calendar grid styles */
 .gpu-calendar-container {
   border: 1px solid var(--pf-t--global--border--color--default);
@@ -26,8 +43,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  color: var(--pf-t--global--text--color--regular);
-  opacity: 0.7;
+  color: var(--pf-t--global--text--color--subtle);
   padding: 4px 0;
 }
 
@@ -59,15 +75,15 @@
 
 .gpu-calendar-cell--selected {
   border-color: var(--pf-t--global--color--brand--default);
-  background: var(--pf-t--global--background--color--brand--default);
+  background: var(--pf-t--global--color--brand--subtle--default);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--pf-t--global--color--brand--default) 20%, transparent);
 }
 
 .gpu-calendar-cell--today,
 .gpu-calendar-cell--today.gpu-calendar-cell--selected {
-  border-color: var(--pf-t--global--color--nonstatus--red--default);
-  background: color-mix(in srgb, var(--pf-t--global--color--nonstatus--red--default) 8%, transparent);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pf-t--global--color--nonstatus--red--default) 20%, transparent);
+  border-color: var(--pf-t--global--color--status--danger--default);
+  background: color-mix(in srgb, var(--pf-t--global--color--status--danger--default) 10%, var(--pf-t--global--background--color--primary--default));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pf-t--global--color--status--danger--default) 25%, transparent);
 }
 
 .gpu-calendar-cell--disabled {
@@ -90,9 +106,9 @@
   position: absolute;
   top: 2px;
   right: 4px;
-  font-size: 8px;
+  font-size: 9px;
   font-weight: bold;
-  color: var(--pf-t--global--color--nonstatus--red--default);
+  color: var(--pf-t--global--text--color--status--danger--default);
 }
 
 .gpu-calendar-day-number {
@@ -102,11 +118,11 @@
 }
 
 .gpu-calendar-day-number--highlight {
-  color: var(--pf-t--global--color--brand--default);
+  color: var(--pf-t--global--text--color--on-brand--subtle--default);
 }
 
 .gpu-calendar-day-number--today {
-  color: var(--pf-t--global--color--nonstatus--red--default);
+  color: var(--pf-t--global--text--color--status--danger--default);
 }
 
 .gpu-calendar-usage-badge {
@@ -115,13 +131,15 @@
   border-radius: 999px;
   margin-top: 2px;
   background: var(--pf-t--global--background--color--secondary--default);
-  color: var(--pf-t--global--text--color--on-dynamic);
+  color: var(--pf-t--global--text--color--regular);
   border: 1px solid var(--pf-t--global--border--color--default);
   line-height: 1.4;
 }
 
 .gpu-calendar-usage-badge--full {
-  background: var(--pf-t--global--color--nonstatus--red--default);
+  background: var(--gpu-reserved);
+  color: var(--gpu-on-reserved);
+  border-color: var(--gpu-reserved);
 }
 
 /* GPU usage bar hover to show username */

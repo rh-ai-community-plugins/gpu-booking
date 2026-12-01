@@ -93,17 +93,19 @@ export function totalGpuEquivalents(resources: GPUResource[]): number {
 
 export const SLOT_TYPE = 'full';
 
+// Data colours for the resource dots: mid-tones kept at 3:1 or more (WCAG non-text) against
+// both the light (#fff/#f2f2f2) and dark (#292929/#151515) PatternFly page backgrounds.
 const KNOWN_RESOURCE_COLORS: Record<string, string> = {
-  'nvidia.com/gpu': '#0066CC',
-  'nvidia.com/mig-3g.71gb': '#5E40BE',
+  'nvidia.com/gpu': '#2F7FD6',
+  'nvidia.com/mig-3g.71gb': '#8A6FE0',
   'nvidia.com/mig-2g.35gb': '#009596',
-  'nvidia.com/mig-1g.18gb': '#F0AB00',
+  'nvidia.com/mig-1g.18gb': '#B07F00',
 };
 
 const COLOR_PALETTE = [
-  '#0066CC', '#5E40BE', '#009596', '#F0AB00',
-  '#C9190B', '#3E8635', '#8F4700', '#002F5D',
-  '#470000', '#2A265F',
+  '#2F7FD6', '#8A6FE0', '#009596', '#B07F00',
+  '#D4503F', '#4A9A3A', '#B0703A', '#2E8FB0',
+  '#C0509A', '#7A8A99',
 ];
 
 const dynamicColorCache: Record<string, string> = {};
@@ -120,10 +122,12 @@ export function getResourceColor(resourceType: string): string {
 
 export const RESOURCE_COLORS = KNOWN_RESOURCE_COLORS;
 
-export const FREE_COLOR = '#6A6E73';
-export const CONSUMED_COLOR = '#4CB140';
-export const RESERVED_COLOR = '#EE0000';
-export const EXTERNAL_COLOR = '#EC7A08';
+// Booking-state fills. The CSS variables are defined in components/styles.css from PatternFly
+// tokens that differ per theme; --gpu-on-<state> is the readable text colour to draw on a fill.
+export const FREE_COLOR = 'var(--gpu-free)';
+export const CONSUMED_COLOR = 'var(--gpu-consumed)';
+export const RESERVED_COLOR = 'var(--gpu-reserved)';
+export const EXTERNAL_COLOR = 'var(--gpu-external)';
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',

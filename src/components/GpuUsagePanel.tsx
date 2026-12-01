@@ -10,6 +10,7 @@ import {
   EXTERNAL_COLOR,
   EXTERNAL_SOURCE,
 } from '../utils/constants';
+import './styles.css';
 
 interface GpuUsagePanelProps {
   bookings: Booking[];
@@ -21,6 +22,13 @@ const STATE_COLOR: Record<string, string> = {
   reserved: RESERVED_COLOR,
   [EXTERNAL_SOURCE]: EXTERNAL_COLOR,
   consumed: CONSUMED_COLOR,
+};
+
+// Text colour readable on each state's fill (see styles.css).
+const STATE_ON_COLOR: Record<string, string> = {
+  reserved: 'var(--gpu-on-reserved)',
+  [EXTERNAL_SOURCE]: 'var(--gpu-on-external)',
+  consumed: 'var(--gpu-on-consumed)',
 };
 
 const STATE_LABEL: Record<string, string> = {
@@ -104,13 +112,13 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
             <Title headingLevel="h2" size="lg">
               GPU Usage Overview
             </Title>
-            <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '4px' }}>
+            <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '4px' }}>
               {formatDisplayDate(today)}
               {showAdjacentUtcDate && <span> + {formatDisplayDate(utcToday)} (UTC)</span>}
               {' '}&mdash; {totalBooked} of {totalSlots} slots booked
             </div>
           </div>
-          <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+          <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
             <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> Consumed</span>
             <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> Outside Kueue</span>
             <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> Reserved</span>
@@ -135,11 +143,11 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                       }}
                     />
                     <span style={{ fontSize: '14px', fontWeight: 600 }}>{resource.name}</span>
-                    <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                    <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {resource.count} units
                     </span>
                   </div>
-                  <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                  <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                     {usage.totalBooked} / {totalSlots} booked
                   </span>
                 </div>
@@ -176,7 +184,7 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                             justifyContent: 'center',
                             fontSize: '10px',
                             fontWeight: 'bold',
-                            color: 'white',
+                            color: STATE_ON_COLOR[source],
                             overflow: 'hidden',
                           }}
                         >
@@ -197,7 +205,6 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                     );
                     const { source, top } = unitState(unitBookings);
                     const bgColor = STATE_COLOR[source] ?? FREE_COLOR;
-                    const opacity = source ? 1 : 0.4;
 
                     return (
                       <Tooltip
@@ -219,7 +226,6 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                             height: '8px',
                             borderRadius: '2px',
                             backgroundColor: bgColor,
-                            opacity,
                           }}
                         />
                       </Tooltip>

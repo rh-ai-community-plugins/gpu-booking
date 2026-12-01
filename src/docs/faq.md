@@ -24,7 +24,7 @@ Yes. In the booking modal, use the +/- buttons to add multiple GPU and MIG resou
 
 ### How do I see multiple resource types at once?
 
-Ctrl+click (or Cmd+click on Mac) the resource cards in the header to select multiple types. A separate booking grid is shown for each selected resource.
+Use the GPU type toggle bar under the calendar: click a type to add it to or remove it from the view (at least one stays selected). A separate booking grid is shown for each selected type, and each row names its type.
 
 ### I can't see a colleague's booking for today
 
@@ -60,7 +60,7 @@ There are a few reasons this can happen:
 
 ### How do I cancel all my bookings at once?
 
-Click **My Bookings**, then click the **Cancel All (N)** button that appears. To cancel only specific resource types, deselect the ones you want to keep from the resource selector before clicking Cancel All. See [Making Bookings](making-bookings) for details.
+Click **My Bookings**, then click the **Cancel All (N)** button that appears. To cancel only specific resource types, deselect the ones you want to keep from the GPU type toggle bar before clicking Cancel All. See [Making Bookings](making-bookings) for details.
 
 ### Can I edit a booking?
 
@@ -125,7 +125,7 @@ See [GPU Resources](gpu-resources) for a detailed breakdown of the available MIG
 
 ### The resource types changed after a cluster update
 
-The app auto-discovers GPU resources from the cluster every 5 minutes. If the cluster's GPU hardware or MIG configuration changes (e.g., switching from H100 to L40S, or enabling/disabling MIG), the resource cards will update automatically. An administrator can also trigger immediate re-discovery from the admin dashboard using the **Discover GPUs** button.
+The app auto-discovers GPU resources from the cluster every 5 minutes. If the cluster's GPU hardware or MIG configuration changes (e.g., switching from H100 to L40S, or enabling/disabling MIG), the GPU type toggles will update automatically. An administrator can also trigger immediate re-discovery from the admin dashboard using the **Discover GPUs** button.
 
 ### What is a system booking? Why is there a namespace instead of a username?
 

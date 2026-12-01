@@ -232,7 +232,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
               </SplitItem>
             </Split>
             {!isFullDay && (
-              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '4px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '4px' }}>
                 UTC: {formatHour(startHourUtc)} &mdash; {endHourUtc === 24 ? '00:00 +1d' : formatHour(endHourUtc)}
               </div>
             )}
@@ -318,7 +318,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
                 >
                   <div>
                     <div style={{ fontSize: '14px', fontWeight: 500 }}>{r.name}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                    <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {maxAvail} of {r.count} available
                       {equiv < 1 && ` \u00B7 ${equiv} GPU equiv each`}
                     </div>
@@ -343,7 +343,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
               );
             })}
             {gpuEquivTotal > 0 && (
-              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, textAlign: 'right', marginTop: '4px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', textAlign: 'right', marginTop: '4px' }}>
                 Total: {gpuEquivTotal % 1 === 0 ? gpuEquivTotal : gpuEquivTotal.toFixed(2)} GPU equivalents
               </div>
             )}

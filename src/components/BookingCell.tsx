@@ -35,8 +35,8 @@ const BookingCell: React.FC<BookingCellProps> = ({
   if (!booking) {
     if (past) {
       return (
-        <Td style={{ textAlign: 'center', opacity: 0.7 }}>
-          <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>&mdash;</span>
+        <Td style={{ textAlign: 'center' }}>
+          <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>&mdash;</span>
         </Td>
       );
     }
@@ -69,15 +69,15 @@ const BookingCell: React.FC<BookingCellProps> = ({
   const renderActions = () => {
     if (external) {
       return (
-        <div style={{ fontSize: '11px', color: 'var(--pf-t--global--color--status--warning--default)', fontWeight: 500 }}>
+        <Label color="orange" isCompact>
           {'\u26D4'} in use outside Kueue
-        </div>
+        </Label>
       );
     }
 
     if (past) {
       return (
-        <span style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+        <span style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)' }}>
           {booking.source === 'consumed' ? '\u26A1 consumed' : activeReservations[booking.user] ? `\uD83D\uDC0D ${activeReservations[booking.user]}` : ''}
         </span>
       );
@@ -86,7 +86,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
     if (booking.source === 'consumed') {
       return (
         <div>
-          <div style={{ fontSize: '11px', color: 'var(--pf-t--global--color--brand--default)', fontWeight: 500 }}>
+          <div style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--brand--default)', fontWeight: 500 }}>
             {'\u26A1'} consumed
           </div>
           <Button
@@ -105,7 +105,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
       return (
         <div>
           {activeReservations[booking.user] && (
-            <div style={{ fontSize: '11px', color: 'var(--pf-t--global--color--nonstatus--green--default)', fontWeight: 500 }}>
+            <div style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--status--success--default)', fontWeight: 500 }}>
               {'\uD83D\uDC0D'} {activeReservations[booking.user]}
             </div>
           )}
@@ -139,7 +139,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
   };
 
   return (
-    <Td style={{ textAlign: 'center', opacity: past ? 0.7 : 1 }}>
+    <Td style={{ textAlign: 'center' }}>
       <div title={external ? `${EXTERNAL_TITLE} Namespace: ${booking.description}` : booking.description || undefined}>
         <div style={{ fontSize: '13px', fontWeight: 500 }}>
           {booking.user}
@@ -150,12 +150,12 @@ const BookingCell: React.FC<BookingCellProps> = ({
           )}
         </div>
         {booking.description && (
-          <div style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px', margin: '0 auto' }}>
+          <div style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px', margin: '0 auto' }}>
             {booking.description}
           </div>
         )}
         {(booking.startHour !== 0 || booking.endHour !== 24) && (
-          <div style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+          <div style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)' }}>
             {formatHour(booking.startHour)}&mdash;{booking.endHour === 24 ? '00:00' : formatHour(booking.endHour)}{' '}
             (UTC{booking.utcOffset >= 0 ? '+' : ''}{booking.utcOffset})
           </div>

@@ -129,9 +129,11 @@ When you have many bookings across multiple dates and resource types, you can ca
 
 ### Filtering by resource type
 
-If you only want to cancel bookings for specific resource types, use the **resource selector** to deselect the types you want to keep. The Cancel All count updates automatically to reflect only the selected resources.
+If you only want to cancel bookings for specific resource types, use the **GPU type toggle bar** to deselect the types you want to keep. The Cancel All count updates automatically to reflect only the selected resources.
 
-For example, if you booked both full GPU and MIG resources but only want to cancel the MIG bookings, deselect the full GPU card from the resource selector.
+For example, if you booked both full GPU and MIG resources but only want to cancel the MIG bookings, deselect the full GPU type in the toggle bar.
+
+*(The screenshot below predates the toggle bar and is not current.)*
 
 ![images/cancel-all-filtered.png](images/cancel-all-filtered.png)
 

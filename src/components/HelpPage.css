@@ -113,23 +113,6 @@
   margin: 0 2px;
 }
 
-.gpu-help-markdown .badge.badge-info {
-  background: var(--pf-t--global--color--brand--default);
-}
-
-.gpu-help-markdown .badge.badge-success {
-  background: var(--pf-t--global--color--nonstatus--green--default);
-}
-
-.gpu-help-markdown .badge.badge-warning {
-  background: var(--pf-t--global--color--nonstatus--orange--default);
-  color: var(--pf-t--global--text--color--inverse);
-}
-
-.gpu-help-markdown .badge.badge-danger {
-  background: var(--pf-t--global--color--nonstatus--red--default);
-}
-
 /* Pagination */
 .gpu-help-pagination {
   display: flex;

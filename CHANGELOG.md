@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Booking page order is now usage overview, calendar, GPU type selector, booking grid. The GPU
+  type cards at the top are replaced by a toggle bar above the grid (a click toggles a type).
+- All text in the booking pages meets WCAG AA contrast in light and dark themes (PatternFly theme
+  tokens instead of fixed colours and opacity dimming).
 - Clicking a date shows its booking grid, and a **Book GPU** button under the calendar opens the
   booking dialog for the selected dates (right-click still works).
 - The **Reserve** and **Override** buttons in the booking grid open the booking dialog, prefilled
