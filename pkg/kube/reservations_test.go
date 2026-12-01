@@ -1023,3 +1023,121 @@ func TestNamespaceOwner(t *testing.T) {
 		}
 	}
 }
+
+// An expired reservation with running workloads drains through its LocalQueue:
+// Kueue only evicts while the LocalQueue still points at the stopped queue, so
+// the drain keeps the LocalQueue (and removes only the hardware profiles) until
+// nothing is admitted; then the queue and LocalQueue go together.
+func TestCleanExpiredReservations_DrainKeepsLocalQueueUntilEvicted(t *testing.T) {
+	f := newFakeKueue(t)
+	past := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	f.cqs["user-bob"] = map[string]string{labelUntil: past, labelNamespace: "user-bob"}
+	f.lqs["user-bob"] = "user-bob"
+	f.running["user-bob"] = 2
+
+	// Run 1: drain starts.
+	if err := cleanExpiredReservations(); err != nil {
+		t.Fatalf("run 1: %v", err)
+	}
+	calls := f.takeCalls()
+	if f.stop["user-bob"] != "HoldAndDrain" || f.cqs["user-bob"][labelDraining] != "true" {
+		t.Fatalf("run 1: queue not set to HoldAndDrain, labels=%v stop=%q", f.cqs["user-bob"], f.stop["user-bob"])
+	}
+	if f.lqs["user-bob"] != "user-bob" {
+		t.Error("run 1: reserved LocalQueue deleted at drain start; Kueue could not evict the workloads")
+	}
+	if !strings.Contains(calls, "DELETE /apis/infrastructure.opendatahub.io/v1/namespaces/user-bob/hardwareprofiles/reserved-gpu") {
+		t.Errorf("run 1: reserved hardware profiles not removed at drain start, calls:\n%s", calls)
+	}
+
+	// Run 2: workloads still admitted: wait.
+	if err := cleanExpiredReservations(); err != nil {
+		t.Fatalf("run 2: %v", err)
+	}
+	if _, ok := f.cqs["user-bob"]; !ok || f.lqs["user-bob"] != "user-bob" {
+		t.Fatal("run 2: queue or LocalQueue deleted while workloads are admitted")
+	}
+
+	// Run 3: workloads evicted and re-queued as pending: delete everything.
+	f.running["user-bob"] = 0
+	f.pending["user-bob"] = 2
+	if err := cleanExpiredReservations(); err != nil {
+		t.Fatalf("run 3: %v", err)
+	}
+	if _, ok := f.cqs["user-bob"]; ok {
+		t.Error("run 3: drained queue not deleted (pending workloads must not hold it)")
+	}
+	if _, ok := f.lqs["user-bob"]; ok {
+		t.Error("run 3: reserved LocalQueue not deleted with the queue")
+	}
+}
+
+// A cancelled booking (namespace no longer booked) drains the same way.
+func TestSyncReservations_CancelledBookingDrainKeepsLocalQueue(t *testing.T) {
+	syncTestSetup(t)
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	f.cqs["team-a"] = map[string]string{labelUntil: future, labelNamespace: "team-a"}
+	f.lqs["team-a"] = "team-a"
+	f.running["team-a"] = 1
+
+	SyncReservations() // no bookings: team-a is stale, drain starts
+	if f.stop["team-a"] != "HoldAndDrain" {
+		t.Fatalf("sync 1: queue not set to HoldAndDrain, stop=%q", f.stop["team-a"])
+	}
+	if f.lqs["team-a"] != "team-a" {
+		t.Error("sync 1: reserved LocalQueue deleted at drain start")
+	}
+
+	f.running["team-a"] = 0
+	SyncReservations()
+	if _, ok := f.cqs["team-a"]; ok {
+		t.Error("sync 2: drained queue not deleted")
+	}
+	if _, ok := f.lqs["team-a"]; ok {
+		t.Error("sync 2: reserved LocalQueue not deleted with the queue")
+	}
+}
+
+// A failed status read must never count as "no workloads": nothing is deleted.
+func TestRetireClusterQueue_WorkloadReadErrorDeletesNothing(t *testing.T) {
+	reqs, mu := fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /apis/kueue.x-k8s.io/v1beta1/clusterqueues/team-a": {500, `{}`},
+	})
+	item := k8sResourceItem{Name: "team-a", Labels: map[string]string{labelDraining: "true", labelNamespace: "team-a", labelDrainStart: "1"}}
+	if retireClusterQueue(item, "team-a", true) {
+		t.Error("retireClusterQueue reported the queue deleted after a failed read")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, r := range *reqs {
+		if r.Method == "DELETE" {
+			t.Errorf("unexpected DELETE %s after a failed workload read", r.Path)
+		}
+	}
+}
+
+func TestDrainTimedOut(t *testing.T) {
+	now := time.Now().UTC().Unix()
+	cases := map[string]struct {
+		start string
+		want  bool
+	}{
+		"recent":  {strconv.FormatInt(now-60, 10), false},
+		"expired": {strconv.FormatInt(now-drainTimeoutSeconds-60, 10), true},
+		"missing": {"", true},
+		"invalid": {"soon", true},
+	}
+	for name, c := range cases {
+		labels := map[string]string{}
+		if c.start != "" {
+			labels[labelDrainStart] = c.start
+		}
+		if got := drainTimedOut(k8sResourceItem{Labels: labels}); got != c.want {
+			t.Errorf("%s: drainTimedOut = %v, want %v", name, got, c.want)
+		}
+	}
+}

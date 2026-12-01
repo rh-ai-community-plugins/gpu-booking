@@ -64,6 +64,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Expired or cancelled reservations now actually evict their running workloads. The drain used to
+  delete the namespace's `reserved` LocalQueue at once; Kueue finds an admitted workload's
+  ClusterQueue through that LocalQueue, so `HoldAndDrain` never evicted anything and the queue
+  was force-deleted after 30 minutes while the workloads kept running on quota already returned
+  to the cohort. The LocalQueue is now kept until nothing is admitted on the queue; only the
+  `reserved-*` HardwareProfiles are removed at drain start. Evicted workloads wait as pending
+  until the namespace is booked again (or are resubmitted to the `default` LocalQueue). The
+  sync and the expiry cleaner no longer run concurrently, the cleaner is skipped when the sync
+  before it failed, and a failed queue status read no longer counts as "no workloads".
 - Usernames containing dots now map to valid namespace names (`alice.smith` →
   `user-alice-smith`); they produced invalid `user-alice.smith` names before.
 - The active-reservation marker in the booking grid now uses the same sanitized queue name as

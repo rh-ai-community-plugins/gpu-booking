@@ -282,10 +282,16 @@ booked slot). A cleaner loop every 2 minutes:
 
 1. Drops reservations whose active window has passed and recomputes the `unreserved` Cohort with
    the freed quota
-2. Drains ClusterQueues with no remaining bookings (graceful two-phase drain; workloads finish
-   or re-queue, force-deleted after 30 minutes)
-3. Deletes the ClusterQueue, `reserved` LocalQueue and `reserved-*` HardwareProfiles once empty
-   (the LocalQueue and HardwareProfiles stay when the namespace still has an active reservation)
+2. Drains ClusterQueues with no remaining bookings: sets `stopPolicy: HoldAndDrain` and removes the
+   `reserved-*` HardwareProfiles so the dashboard stops offering them. The `reserved` LocalQueue
+   stays: Kueue finds an admitted workload's ClusterQueue through its LocalQueue, so it only
+   evicts the queue's workloads (they re-queue as pending) while the LocalQueue points at it
+3. Deletes the ClusterQueue and the `reserved` LocalQueue once nothing is admitted on the queue,
+   or after the 30-minute drain timeout (a queue that still has admitted workloads then stays in
+   `Terminating` until they finish, and the backend logs a warning). The namespace's objects
+   stay when the namespace still has an active reservation. Evicted workloads stay pending
+   (their `reserved` LocalQueue is gone) and are admitted again when the namespace is next
+   booked; delete them or resubmit them to the `default` LocalQueue to run them unreserved
 
 Cancelling a booking triggers the same sync immediately, so the Kueue footprint tracks the
 calendar.

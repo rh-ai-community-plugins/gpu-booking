@@ -56,8 +56,8 @@ When a reservation becomes active, the sync applies three objects. For user `ali
 A cleaner loop runs every 2 minutes:
 
 1. Drops reservations whose end time has passed and returns the quota to the cohort
-2. Drains emptied ClusterQueues gracefully (two-phase: stop admission, wait for workloads, force-delete after 30 minutes)
-3. Deletes the ClusterQueue, `reserved` LocalQueue and `reserved-*` HardwareProfiles
+2. Drains ClusterQueues without bookings: stops admission, removes the `reserved-*` hardware profiles and evicts running workloads (they re-queue and wait)
+3. Deletes the ClusterQueue and `reserved` LocalQueue once nothing runs on it (or after a 30-minute timeout)
 
 Cancelling a booking triggers the same sync immediately — the Kueue footprint always tracks the calendar.
 
