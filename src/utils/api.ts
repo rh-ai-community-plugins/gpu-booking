@@ -80,6 +80,21 @@ export interface BulkBookingResponse {
 export const createBulkBooking = (data: BulkBookingRequest) =>
   request<BulkBookingResponse>('/bookings/bulk', { method: 'POST', body: JSON.stringify(data) });
 
+// Namespaces the current user can book for: their own (default) first, then
+// the dashboard projects they administer.
+export interface BookableNamespace {
+  name: string;
+  default: boolean;
+}
+
+export interface NamespacesResponse {
+  namespaces: BookableNamespace[];
+  // true when not every visible project could be checked
+  truncated?: boolean;
+}
+
+export const getNamespaces = () => request<NamespacesResponse>('/namespaces');
+
 export const cancelBooking = (id: string) =>
   request<{ status: string }>(`/bookings?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
 

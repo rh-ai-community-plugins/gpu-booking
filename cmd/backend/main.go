@@ -125,6 +125,7 @@ func main() {
 	apiRouter.HandleFunc("/bookings", api.DeleteBooking).Methods("DELETE")
 	apiRouter.HandleFunc("/bookings/bulk", api.BulkBookingHandler).Methods("POST")
 	apiRouter.HandleFunc("/bookings/bulk/cancel", api.BulkCancelHandler).Methods("DELETE")
+	apiRouter.HandleFunc("/namespaces", api.NamespacesHandler).Methods("GET")
 
 	// Workloads
 	apiRouter.HandleFunc("/workloads/preempted", api.PreemptedWorkloadsHandler).Methods("GET")

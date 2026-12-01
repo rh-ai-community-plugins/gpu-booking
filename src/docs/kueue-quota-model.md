@@ -46,7 +46,8 @@ When a reservation becomes active, the sync applies three objects. For user `ali
 | LocalQueue | `reserved` (in `user-alice`) | Points at `user-alice` |
 | HardwareProfiles | `reserved-gpu`, ... | One per reserved resource type, wired to the `reserved` LocalQueue |
 
-- The namespace is `user-<username>` (created on demand) — or the target namespace for admin-created [system bookings](making-bookings), which use a `system-<namespace>` ClusterQueue instead.
+- The namespace is `user-<username>` (created on demand) — or the project picked under **Book for** when [booking for a project you administer](making-bookings). There is **one ClusterQueue per namespace, named after it**: all active bookings for that namespace add up in it. (Earlier releases used `system-<namespace>` queues for project bookings; they are drained and removed automatically.)
+- The plugin never takes over a ClusterQueue it did not create: booking for a namespace whose name matches an existing unmanaged ClusterQueue (e.g. `unreserved`) is refused.
 - CPU/memory for the quota follow each resource type's GPU-equivalent **share** (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), floored at 2 CPU / 8Gi.
 - All three objects carry the `gpubooking.openshift.io/until` label (unix timestamp of the booking end).
 
@@ -84,7 +85,7 @@ With GPU discovery (the default), the app uses the flavor whose node labels matc
 ## Static (GitOps) vs dynamic provisioning
 
 - **Dynamic (default):** the plugin creates and deletes all reservation objects itself. Simplest to operate.
-- **Static (GitOps):** flavors, the `unreserved` cohort and baseline queues are declared in Git and reconciled by ArgoCD, while the plugin still owns the per-reservation objects (`user-*`, `system-*`, `reserved*`).
+- **Static (GitOps):** flavors, the `unreserved` cohort and baseline queues are declared in Git and reconciled by ArgoCD, while the plugin still owns the per-reservation objects (ClusterQueues labeled `gpubooking.openshift.io/until`, `reserved*`).
 
 The two compose cleanly — a common setup manages the baseline in Git and lets the plugin handle reservations. If ArgoCD manages the shared objects, add an `ignoreDifferences` on `/spec/resourceGroups` for ClusterQueue/Cohort so syncs don't revert reservation math. On clusters where Kueue quota (not live node discovery) is the source of truth, set `gpuDiscovery.enabled=false` and supply the resource list in the GPU config.
 
@@ -94,7 +95,7 @@ The two compose cleanly — a common setup manages the baseline in Git and lets 
 |-------|----------------------|-------------|
 | `unreserved` | Never | Nobody |
 | `unreserved-priority` | Lower priority | Lower-priority borrowers |
-| `user-*` / `system-*` | Any borrower | Whoever borrows its quota |
+| Reservation queues (named after their namespace) | Any borrower | Whoever borrows its quota |
 
 Preempted workloads appear in the booking page's [preempted workloads banner](kueue) and re-queue automatically.
 

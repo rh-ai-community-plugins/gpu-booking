@@ -11,6 +11,9 @@ The plugin sets up Kueue and user namespaces itself:
 | Kueue/dashboard labels and a `default` LocalQueue on any namespace it books into (steps 3–4) | At each reservation sync, only what is missing | `userNamespaces.provision=false` |
 | The `unreserved` Cohort, per-booking queues and hardware profiles | Always | — |
 
+The user namespace is only the **default** booking target: in the booking dialog, users can
+also book for any dashboard project they administer ([step 4](#4-project-namespaces)).
+
 The plugin never modifies objects that already exist: your own flavor, queues and labels win.
 A ValidatingAdmissionPolicy (`bff.namespaceGuard.enabled`, on by default) restricts the
 backend to adding the two labels to namespaces.
@@ -152,11 +155,19 @@ EOF
 done
 ```
 
-## 4. Shared namespaces (system bookings)
+## 4. Project namespaces
 
-A team or model-serving namespace can hold *system bookings*, made by a cluster admin or by any
-admin of that namespace. It must exist; with `userNamespaces.provision=true` the plugin labels it
-and adds the `default` LocalQueue at the first booking. To prepare it yourself:
+Users can book GPUs for any **dashboard project** they administer (they can create RoleBindings
+in it, e.g. the OpenShift `admin` role) — a team project or a shared model-serving namespace —
+by picking it under **Book for** in the booking dialog. Cluster admins (the `admin` verb on
+`bookings.gpubooking.openshift.io`) can pick any dashboard project. Such bookings are recorded as
+*system bookings* owned by the project, and the project's reservations (from every user who
+books for it) share one ClusterQueue named after it.
+
+The selector lists the projects labeled `opendatahub.io/dashboard=true` that the user can see
+(it lists them with the user's own token, so no extra backend RBAC is involved). With
+`userNamespaces.provision=true` the plugin adds the Kueue label and the `default` LocalQueue at
+the first booking. To prepare a namespace yourself:
 
 ```bash
 NS=shared-models

@@ -13,12 +13,13 @@ import {
   NumberInput,
   FormSelect,
   FormSelectOption,
-  Radio,
-  TextInput,
+  FormHelperText,
+  HelperText,
+  HelperTextItem,
   Split,
   SplitItem,
 } from '@patternfly/react-core';
-import { useAuth } from '../utils/AuthContext';
+import { BookableNamespace, getNamespaces } from '../utils/api';
 import {
   Booking,
   GPUResource,
@@ -57,7 +58,6 @@ const BookingModal: React.FC<BookingModalProps> = ({
   onClose,
   onSubmit,
 }) => {
-  const { username } = useAuth();
   const [resources, setResources] = React.useState<Record<string, number>>(
     editBooking ? { [editBooking.resource]: 1 } : {},
   );
@@ -70,12 +70,41 @@ const BookingModal: React.FC<BookingModalProps> = ({
     editBooking ? editBooking.endHour : 24,
   );
   const [description, setDescription] = React.useState(editBooking?.description || '');
-  const [bookAsSystem, setBookAsSystem] = React.useState(false);
+  const [namespaces, setNamespaces] = React.useState<BookableNamespace[]>([]);
+  const [nsStatus, setNsStatus] = React.useState<'loading' | 'loaded' | 'error'>('loading');
+  const [nsTruncated, setNsTruncated] = React.useState(false);
   const [targetNamespace, setTargetNamespace] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const namespaceInvalid = bookAsSystem && targetNamespace.trim() === '';
+  React.useEffect(() => {
+    if (!isOpen || editBooking) return;
+    let cancelled = false;
+    setNsStatus('loading');
+    getNamespaces()
+      .then(({ namespaces: list, truncated }) => {
+        if (cancelled) return;
+        setNamespaces(list);
+        setNsTruncated(!!truncated);
+        setTargetNamespace(list.find((n) => n.default)?.name ?? '');
+        setNsStatus('loaded');
+      })
+      .catch(() => {
+        // Without the list the booking goes to the user's own namespace.
+        if (cancelled) return;
+        setNamespaces([]);
+        setTargetNamespace('');
+        setNsStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, editBooking]);
+
+  const defaultNamespace = namespaces.find((n) => n.default)?.name;
+  // Only a namespace other than the user's own is sent (system booking).
+  const selectedTarget =
+    targetNamespace && targetNamespace !== defaultNamespace ? targetNamespace : undefined;
 
   const utcOffset = getUtcOffsetHours(start);
 
@@ -127,7 +156,6 @@ const BookingModal: React.FC<BookingModalProps> = ({
 
   const handleSubmit = async () => {
     if (totalResources === 0) return;
-    if (namespaceInvalid) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -139,7 +167,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
         startHourLocal,
         endHourLocal,
         utcOffset,
-        bookAsSystem ? targetNamespace.trim() : undefined,
+        selectedTarget,
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to create bookings');
@@ -214,32 +242,47 @@ const BookingModal: React.FC<BookingModalProps> = ({
             )}
           </FormGroup>
 
-          {!editBooking && (
-            <FormGroup label="Book as" fieldId="book-as">
-              <Radio
-                id="book-as-self"
-                name="book-as"
-                label={`Myself${username ? ` (${username})` : ''}`}
-                isChecked={!bookAsSystem}
-                onChange={() => setBookAsSystem(false)}
-              />
-              <Radio
-                id="book-as-system"
-                name="book-as"
-                label="System namespace"
-                description="Reserve capacity for a namespace rather than for yourself (e.g. shared model serving). You must be an administrator of the target namespace."
-                isChecked={bookAsSystem}
-                onChange={() => setBookAsSystem(true)}
-              />
-              {bookAsSystem && (
-                <TextInput
-                  id="target-namespace"
+          {!editBooking && (nsStatus !== 'loaded' || namespaces.length > 1 || nsTruncated) && (
+            <FormGroup label="Book for" fieldId="book-for">
+              {nsStatus === 'loading' && (
+                <FormSelect id="book-for" value="" isDisabled aria-label="Book for" style={{ maxWidth: '320px' }}>
+                  <FormSelectOption value="" label="Loading your projects…" />
+                </FormSelect>
+              )}
+              {nsStatus === 'loaded' && namespaces.length > 1 && (
+                <FormSelect
+                  id="book-for"
                   value={targetNamespace}
                   onChange={(_e, val) => setTargetNamespace(val)}
-                  placeholder="e.g. demo-maas"
-                  aria-label="Target namespace"
-                  style={{ marginTop: '8px', maxWidth: '320px' }}
-                />
+                  aria-label="Book for"
+                  style={{ maxWidth: '320px' }}
+                >
+                  {namespaces.map((n) => (
+                    <FormSelectOption
+                      key={n.name}
+                      value={n.name}
+                      label={n.default ? `${n.name} (my namespace)` : n.name}
+                    />
+                  ))}
+                </FormSelect>
+              )}
+              {nsStatus === 'error' && (
+                <FormHelperText>
+                  <HelperText>
+                    <HelperTextItem variant="warning">
+                      Could not load your projects. This booking goes to your own namespace.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
+              )}
+              {nsStatus === 'loaded' && nsTruncated && (
+                <FormHelperText>
+                  <HelperText>
+                    <HelperTextItem variant="indeterminate">
+                      You can see too many projects to check them all: some projects you administer may be missing.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
               )}
             </FormGroup>
           )}
@@ -327,13 +370,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
         <Button
           variant="primary"
           onClick={handleSubmit}
-          isDisabled={submitting || totalResources === 0 || namespaceInvalid}
+          isDisabled={submitting || totalResources === 0 || (!editBooking && nsStatus === 'loading')}
           isLoading={submitting}
         >
           {editBooking
             ? 'Save Changes'
-            : bookAsSystem && targetNamespace.trim()
-              ? `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''} for ${targetNamespace.trim()}`
+            : selectedTarget
+              ? `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''} for ${selectedTarget}`
               : `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''}`}
         </Button>
         <Button variant="link" onClick={onClose}>

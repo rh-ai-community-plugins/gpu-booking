@@ -75,6 +75,88 @@ func TestCreateBookingSystemByAdmin(t *testing.T) {
 	}
 }
 
+func TestCreateBookingOwnNamespaceIsUserBooking(t *testing.T) {
+	setupTestDB(t)
+	// The namespace checks must not run for the user's own namespace.
+	withNamespaceChecker(t, func(ns string) (bool, error) { return false, nil })
+	withNamespaceAdminChecker(t, false, nil)
+	ensured := 0
+	origEnsure := ensureUserNamespaceFn
+	ensureUserNamespaceFn = func(_ *http.Request, _ *UserInfo) (string, int) { ensured++; return "", 0 }
+	t.Cleanup(func() { ensureUserNamespaceFn = origEnsure })
+
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	body := `{"resource":"nvidia.com/gpu","slotIndex":0,"date":"` + date + `","slotType":"full","targetNamespace":"user-testuser"}`
+	req := reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings", strings.NewReader(body)), testUser())
+	w := httptest.NewRecorder()
+	CreateBooking(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want %d; body = %s", w.Code, http.StatusCreated, w.Body.String())
+	}
+	var b database.Booking
+	json.NewDecoder(w.Body).Decode(&b)
+	if b.User != "testuser" || b.BookingType != database.BookingTypeUser || b.Email != "" {
+		t.Errorf("got user=%q type=%q email=%q, want testuser/user/empty", b.User, b.BookingType, b.Email)
+	}
+
+	bulk := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","targetNamespace":"user-testuser"}`
+	req = reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(bulk)), testUser())
+	w = httptest.NewRecorder()
+	BulkBookingHandler(w, req)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("bulk status = %d, want %d; body = %s", w.Code, http.StatusCreated, w.Body.String())
+	}
+	var resp struct {
+		Bookings []database.Booking `json:"bookings"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Bookings) != 1 || resp.Bookings[0].User != "testuser" || resp.Bookings[0].BookingType != database.BookingTypeUser {
+		t.Errorf("bulk bookings = %+v, want one user booking for testuser", resp.Bookings)
+	}
+	if ensured != 2 {
+		t.Errorf("ensureUserNamespaceFn called %d times, want 2", ensured)
+	}
+}
+
+func TestBookingRejectedWhenQueueNameTaken(t *testing.T) {
+	setupTestDB(t)
+	withNamespaceChecker(t, func(ns string) (bool, error) { return true, nil })
+	withNamespaceAdminChecker(t, true, nil)
+	origConflict := clusterQueueConflictFn
+	clusterQueueConflictFn = func(ns string) (bool, error) { return ns == "team-a" || ns == "user-testuser", nil }
+	t.Cleanup(func() { clusterQueueConflictFn = origConflict })
+	origEnsure := ensureUserNamespaceFn
+	ensureUserNamespaceFn = func(*http.Request, *UserInfo) (string, int) {
+		t.Error("user namespace must not be created when its queue name is taken")
+		return "", 0
+	}
+	t.Cleanup(func() { ensureUserNamespaceFn = origEnsure })
+
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	for _, target := range []string{"team-a", ""} {
+		body := `{"resource":"nvidia.com/gpu","slotIndex":0,"date":"` + date + `","slotType":"full","targetNamespace":"` + target + `"}`
+		w := httptest.NewRecorder()
+		CreateBooking(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings", strings.NewReader(body)), testUser()))
+		if w.Code != http.StatusConflict {
+			t.Errorf("target %q: status = %d, want 409; body = %s", target, w.Code, w.Body.String())
+		}
+		bulk := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","targetNamespace":"` + target + `"}`
+		w = httptest.NewRecorder()
+		BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(bulk)), testUser()))
+		if w.Code != http.StatusConflict {
+			t.Errorf("bulk target %q: status = %d, want 409; body = %s", target, w.Code, w.Body.String())
+		}
+	}
+
+	// A free name books normally.
+	body := `{"resource":"nvidia.com/gpu","slotIndex":0,"date":"` + date + `","slotType":"full","targetNamespace":"team-b"}`
+	w := httptest.NewRecorder()
+	CreateBooking(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings", strings.NewReader(body)), testUser()))
+	if w.Code != http.StatusCreated {
+		t.Errorf("team-b: status = %d, want 201; body = %s", w.Code, w.Body.String())
+	}
+}
+
 func TestCreateBookingSystemForbiddenForNonAdmin(t *testing.T) {
 	setupTestDB(t)
 	withNamespaceChecker(t, func(ns string) (bool, error) { return true, nil })
@@ -338,8 +420,8 @@ func TestGetBookingsSystemActiveReservations(t *testing.T) {
 	}
 	json.NewDecoder(w.Body).Decode(&resp)
 
-	if v, ok := resp.ActiveReservations["demo-maas"]; !ok || v != "system-demo-maas" {
-		t.Errorf("activeReservations[demo-maas] = %q, want system-demo-maas", v)
+	if v, ok := resp.ActiveReservations["demo-maas"]; !ok || v != "demo-maas" {
+		t.Errorf("activeReservations[demo-maas] = %q, want demo-maas", v)
 	}
 	if v, ok := resp.ActiveReservations["alice"]; !ok || v != "user-alice" {
 		t.Errorf("activeReservations[alice] = %q, want user-alice", v)

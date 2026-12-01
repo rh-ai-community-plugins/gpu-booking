@@ -26,7 +26,7 @@ const (
 const (
 	labelPrefix     = "gpubooking.openshift.io/"
 	labelUntil      = labelPrefix + "until"       // booking end, unix seconds
-	labelNamespace  = labelPrefix + "namespace"   // system booking target namespace (on the CQ)
+	labelNamespace  = labelPrefix + "namespace"   // namespace a ClusterQueue reserves quota for
 	labelDraining   = labelPrefix + "draining"    // "true" once HoldAndDrain is set
 	labelDrainStart = labelPrefix + "drain-start" // drain start, unix seconds
 	labelOwner      = labelPrefix + "owner"       // optional namespace owner display name
@@ -111,34 +111,25 @@ func TriggerSyncReservations() {
 	}
 }
 
+// userReservation is the quota reserved for one namespace right now: the sum
+// of the active user bookings of its owner and the system bookings that
+// target it. Its ClusterQueue is named after the namespace.
 type userReservation struct {
-	User      string
+	Namespace string
 	Resources map[string]int
 	CPU       int
 	Memory    int
 	Until     int64
-	// IsSystem marks admin-created system bookings for an existing namespace
-	// (e.g. shared model-serving capacity). User booking: namespace "user-<name>",
-	// ClusterQueue named after the namespace. System booking: namespace is the
-	// target namespace itself, ClusterQueue named "system-<namespace>".
-	IsSystem bool
 }
 
-// cqName returns the ClusterQueue name for a reservation: the namespace for
-// user bookings, "system-<namespace>" for system bookings.
-func (r userReservation) cqName() string {
-	if r.IsSystem {
-		return "system-" + r.User
+// bookingNamespace returns the namespace a booking applies to: the owner's
+// user namespace for user bookings, the owner itself (the target namespace)
+// for system bookings.
+func bookingNamespace(owner string, isSystem bool) string {
+	if isSystem {
+		return owner
 	}
-	return UserNamespace(r.User)
-}
-
-// namespace returns the Kubernetes namespace the reservation applies to.
-func (r userReservation) namespace() string {
-	if r.IsSystem {
-		return r.User
-	}
-	return UserNamespace(r.User)
+	return UserNamespace(owner)
 }
 
 func InitReservationSync() {
@@ -180,26 +171,117 @@ func SyncReservations() {
 		}
 	}
 
-	for _, res := range reservations {
-		if err := applyUserReservation(res); err != nil {
-			slog.Error("reservation sync: failed to apply for user", "user", res.User, "error", err)
+	queues, err := listManagedClusterQueues()
+	if err != nil {
+		slog.Error("reservation sync: failed to list ClusterQueues", "error", err)
+		return
+	}
+	// Plugin ClusterQueues not named after their namespace: the
+	// "system-<ns>" queues of earlier releases.
+	oldQueues := map[string][]k8sResourceItem{}
+	managed := map[string]bool{}
+	for _, item := range queues {
+		managed[item.Name] = true
+		if ns := namespaceForCQ(item.Name, item.Labels); item.Name != ns {
+			oldQueues[ns] = append(oldQueues[ns], item)
 		}
 	}
 
-	activeUsers := map[string]bool{}
+	booked := map[string]bool{}
+	var holding []userReservation // reservations whose quota a ClusterQueue holds
 	for _, res := range reservations {
-		activeUsers[res.cqName()] = true
-	}
-	if err := removeStaleReservations(activeUsers); err != nil {
-		slog.Error("reservation sync: failed to remove stale", "error", err)
+		booked[res.Namespace] = true
+		if old := oldQueues[res.Namespace]; len(old) > 0 {
+			// Kueue finds an admitted workload's ClusterQueue through its
+			// LocalQueue, so the old queue only drains while the namespace's
+			// `reserved` LocalQueue still points at it. The new queue and
+			// LocalQueue are created on a later sync, once the old queue is gone.
+			for _, item := range old {
+				retireOldClusterQueue(item, res.Namespace, false)
+			}
+			holding = append(holding, res)
+			continue
+		}
+		if err := applyUserReservation(res); err != nil {
+			slog.Error("reservation sync: failed to apply reservation", "namespace", res.Namespace, "error", err)
+			// The quota stays held when the namespace's queue already exists
+			// (transient failure); it is only released when nothing holds it.
+			if managed[res.Namespace] {
+				holding = append(holding, res)
+			}
+			continue
+		}
+		holding = append(holding, res)
 	}
 
-	if err := applyCohortRemaining(reservations); err != nil {
+	removeStaleReservations(queues, booked)
+
+	if err := applyCohortRemaining(holding); err != nil {
 		slog.Error("reservation sync: failed to update cohort", "error", err)
 	}
 
 	if len(reservations) > 0 {
-		slog.Info("reservation sync: applied user reservations", "count", len(reservations))
+		slog.Info("reservation sync: applied reservations", "count", len(holding), "active", len(reservations))
+	}
+}
+
+// listManagedClusterQueues lists the plugin's ClusterQueues, including
+// draining ones that may have lost their until label.
+func listManagedClusterQueues() ([]k8sResourceItem, error) {
+	const path = "/apis/kueue.x-k8s.io/v1beta1/clusterqueues"
+	items, err := k8sListWithLabel(path, labelUntil)
+	if err != nil {
+		return nil, fmt.Errorf("listing labeled ClusterQueues: %w", err)
+	}
+	draining, err := k8sListWithLabel(path, labelDraining)
+	if err != nil {
+		return nil, fmt.Errorf("listing draining ClusterQueues: %w", err)
+	}
+	seen := map[string]bool{}
+	for _, item := range items {
+		seen[item.Name] = true
+	}
+	for _, item := range draining {
+		if !seen[item.Name] {
+			items = append(items, item)
+		}
+	}
+	return items, nil
+}
+
+// retireOldClusterQueue drains a ClusterQueue not named after its namespace
+// (the "system-<ns>" queues of earlier releases), leaving the namespace's
+// LocalQueue and HardwareProfiles on it so Kueue evicts its workloads (they
+// re-queue and wait). It deletes the queue once nothing is admitted on it, or
+// after the drain timeout; with cleanupNamespace, it then also deletes the
+// namespace's LocalQueue and HardwareProfiles (namespace no longer booked).
+func retireOldClusterQueue(item k8sResourceItem, ns string, cleanupNamespace bool) {
+	if labelValue(item.Labels, labelDraining) != "true" {
+		drainClusterQueue(item.Name, ns, true)
+		return
+	}
+	// Evicted workloads stay pending on this queue while the LocalQueue points
+	// at it, so only admitted/reserving workloads hold the deletion back.
+	running, _ := clusterQueueWorkloads(item.Name)
+	if running > 0 {
+		if !drainTimedOut(item) {
+			slog.Info("reservation sync: waiting for old ClusterQueue to drain", "clusterqueue", item.Name, "namespace", ns, "admitted_or_reserving_workloads", running)
+			return
+		}
+		// Kueue keeps a ClusterQueue with admitted workloads in Terminating:
+		// the namespace's new reservation waits until it is gone.
+		slog.Warn("reservation sync: old ClusterQueue still has workloads after the drain timeout; it stays until they finish or are removed, and the namespace's reservation waits for it",
+			"clusterqueue", item.Name, "namespace", ns, "admitted_or_reserving_workloads", running)
+	}
+	if err := k8sDeletePath("/apis/kueue.x-k8s.io/v1beta1/clusterqueues/" + item.Name); err != nil {
+		slog.Error("reservation sync: failed to delete old ClusterQueue", "clusterqueue", item.Name, "error", err)
+		return
+	}
+	if running == 0 {
+		slog.Info("reservation sync: deleted old ClusterQueue", "clusterqueue", item.Name, "namespace", ns)
+	}
+	if cleanupNamespace {
+		deleteNamespaceReservationObjects(ns)
 	}
 }
 
@@ -222,12 +304,10 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 	}
 	defer rows.Close()
 
-	type resKey struct {
-		user     string
-		isSystem bool
-	}
-	userMap := map[resKey]map[string]map[int]bool{}
-	userMaxUtcEnd := map[resKey]time.Time{}
+	// One reservation per target namespace: user and system bookings that
+	// apply to the same namespace share its ClusterQueue and LocalQueue.
+	userMap := map[string]map[string]map[int]bool{}
+	userMaxUtcEnd := map[string]time.Time{}
 	for rows.Next() {
 		var user, resource, date string
 		var slotIndex, startHour, endHour int
@@ -251,7 +331,7 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 			continue
 		}
 
-		key := resKey{user: user, isSystem: bookingType == database.BookingTypeSystem}
+		key := bookingNamespace(user, bookingType == database.BookingTypeSystem)
 		if _, ok := userMap[key]; !ok {
 			userMap[key] = map[string]map[int]bool{}
 		}
@@ -282,10 +362,9 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		until := userMaxUtcEnd[key]
 
 		res := userReservation{
-			User:      key.user,
+			Namespace: key,
 			Resources: resources,
 			Until:     until.Unix(),
-			IsSystem:  key.isSystem,
 		}
 		for gpuRes, count := range resources {
 			spec, ok := database.GPUSpecByType(gpuRes)
@@ -326,8 +405,8 @@ func normalizedResourceID(resource string) string {
 }
 
 func applyUserReservation(res userReservation) error {
-	ns := res.namespace()
-	cqName := res.cqName()
+	ns := res.Namespace
+	cqName := res.Namespace
 	untilStr := strconv.FormatInt(res.Until, 10)
 
 	coveredResources := []string{"cpu", "memory"}
@@ -342,6 +421,14 @@ func applyUserReservation(res userReservation) error {
 		quotaResources = append(quotaResources, map[string]any{
 			"name": spec.Type, "nominalQuota": strconv.Itoa(count),
 		})
+	}
+
+	// ClusterQueues are named after their namespace: never take over a
+	// ClusterQueue the plugin did not create.
+	if foreign, err := UnmanagedClusterQueueExists(cqName); err != nil {
+		return fmt.Errorf("checking ClusterQueue %s: %w", cqName, err)
+	} else if foreign {
+		return fmt.Errorf("ClusterQueue %s exists and is not managed by the plugin", cqName)
 	}
 
 	if NamespaceProvisioning {
@@ -415,7 +502,23 @@ func applyUserReservation(res userReservation) error {
 			"clusterQueue": cqName,
 		},
 	}
-	if err := k8sApply(fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/namespaces/%s/localqueues/reserved", ns), lq); err != nil {
+	lqPath := fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/namespaces/%s/localqueues/reserved", ns)
+	// LocalQueue.spec.clusterQueue is immutable: replace a `reserved`
+	// LocalQueue still pointing at another ClusterQueue (e.g. the
+	// "system-<ns>" queue of earlier releases).
+	if body, err := K8sGet(lqPath); err == nil {
+		var existing struct {
+			Spec struct {
+				ClusterQueue string `json:"clusterQueue"`
+			} `json:"spec"`
+		}
+		if json.Unmarshal(body, &existing) == nil && existing.Spec.ClusterQueue != "" && existing.Spec.ClusterQueue != cqName {
+			if err := k8sDeletePath(lqPath); err != nil {
+				slog.Error("reservation sync: failed to replace LocalQueue", "namespace", ns, "clusterqueue", existing.Spec.ClusterQueue, "error", err)
+			}
+		}
+	}
+	if err := k8sApply(lqPath, lq); err != nil {
 		slog.Error("reservation sync: failed to apply LocalQueue", "namespace", ns, "error", err)
 	}
 
@@ -549,21 +652,29 @@ func applyCohortRemaining(reservations []userReservation) error {
 	return k8sApply("/apis/kueue.x-k8s.io/v1beta1/cohorts/unreserved", cohort)
 }
 
-func removeStaleReservations(activeUsers map[string]bool) error {
-	items, err := k8sListWithLabel(
-		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		labelUntil,
-	)
-	if err != nil {
-		return fmt.Errorf("listing labeled ClusterQueues: %w", err)
+// removeStaleReservations drains or deletes the plugin ClusterQueues of
+// namespaces without an active booking, with their LocalQueue and
+// HardwareProfiles. Queues of booked namespaces are left to the sync (old
+// queues are retired there).
+func removeStaleReservations(queues []k8sResourceItem, booked map[string]bool) {
+	hasOwnQueue := map[string]bool{}
+	for _, item := range queues {
+		hasOwnQueue[item.Name] = true
 	}
-
-	for _, item := range items {
-		if activeUsers[item.Name] {
+	for _, item := range queues {
+		ns := namespaceForCQ(item.Name, item.Labels)
+		if booked[item.Name] || booked[ns] {
 			continue
 		}
 
-		ns := namespaceForCQ(item.Name, item.Labels)
+		// An old queue whose drain started while its namespace was booked
+		// still holds the namespace's LocalQueue: finish retiring it, and
+		// remove the namespace objects unless a queue named after the
+		// namespace owns them (that queue's own cleanup handles them).
+		if item.Name != ns && labelValue(item.Labels, labelDraining) == "true" {
+			retireOldClusterQueue(item, ns, !hasOwnQueue[ns])
+			continue
+		}
 
 		// Already draining — check if ready to finalize
 		if labelValue(item.Labels, labelDraining) == "true" {
@@ -579,43 +690,27 @@ func removeStaleReservations(activeUsers map[string]bool) error {
 			slog.Info("reservation sync: removed stale reservation", "clusterqueue", item.Name)
 		} else {
 			// Has workloads — initiate graceful drain
-			drainClusterQueue(item.Name, ns)
+			drainClusterQueue(item.Name, ns, false)
 		}
 	}
-
-	return nil
 }
 
 func cleanExpiredReservations() error {
 	now := time.Now().UTC().Unix()
 
-	items, err := k8sListWithLabel(
-		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		labelUntil,
-	)
+	items, err := listManagedClusterQueues()
 	if err != nil {
-		return fmt.Errorf("listing labeled ClusterQueues: %w", err)
-	}
-
-	// Also find draining CQs that may have lost their until label
-	drainingItems, err := k8sListWithLabel(
-		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues",
-		labelDraining,
-	)
-	if err == nil {
-		seen := map[string]bool{}
-		for _, item := range items {
-			seen[item.Name] = true
-		}
-		for _, item := range drainingItems {
-			if !seen[item.Name] {
-				items = append(items, item)
-			}
-		}
+		return err
 	}
 
 	var expired, active, draining int
 	for _, item := range items {
+		// Old queues not named after their namespace are retired by
+		// SyncReservations (which knows whether the namespace is booked).
+		if item.Name != namespaceForCQ(item.Name, item.Labels) {
+			continue
+		}
+
 		// Already draining — check if ready to finalize
 		if labelValue(item.Labels, labelDraining) == "true" {
 			if finalizeDrainedClusterQueue(item) {
@@ -635,13 +730,14 @@ func cleanExpiredReservations() error {
 			continue
 		}
 		if until < now {
+			ns := namespaceForCQ(item.Name, item.Labels)
 			workloads := getClusterQueueWorkloadCount(item.Name)
 			if workloads == 0 {
-				deleteUserReservationResources(item.Name, namespaceForCQ(item.Name, item.Labels))
+				deleteUserReservationResources(item.Name, ns)
 				slog.Info("reservation cleaner: deleted expired reservation", "clusterqueue", item.Name, "until", untilStr)
 				expired++
 			} else {
-				drainClusterQueue(item.Name, namespaceForCQ(item.Name, item.Labels))
+				drainClusterQueue(item.Name, ns, false)
 				draining++
 			}
 		} else {
@@ -659,9 +755,16 @@ func cleanExpiredReservations() error {
 // getClusterQueueWorkloadCount returns the number of admitted + pending workloads
 // on a ClusterQueue by reading its status. Returns 0 if the CQ doesn't exist.
 func getClusterQueueWorkloadCount(name string) int {
+	running, pending := clusterQueueWorkloads(name)
+	return running + pending
+}
+
+// clusterQueueWorkloads returns the admitted + reserving and the pending
+// workload counts of a ClusterQueue. Both are 0 if the CQ doesn't exist.
+func clusterQueueWorkloads(name string) (running, pending int) {
 	body, err := K8sGet(fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", name))
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	var cq struct {
 		Status struct {
@@ -671,15 +774,42 @@ func getClusterQueueWorkloadCount(name string) int {
 		} `json:"status"`
 	}
 	if err := json.Unmarshal(body, &cq); err != nil {
-		return 0
+		return 0, 0
 	}
-	return cq.Status.AdmittedWorkloads + cq.Status.PendingWorkloads + cq.Status.ReservingWorkloads
+	return cq.Status.AdmittedWorkloads + cq.Status.ReservingWorkloads, cq.Status.PendingWorkloads
+}
+
+// UnmanagedClusterQueueExists reports whether a ClusterQueue with this name
+// exists without the plugin's labels (created by someone else, e.g.
+// `unreserved`). Reservation queues are named after their namespace, so such
+// a namespace cannot get a reservation.
+func UnmanagedClusterQueueExists(name string) (bool, error) {
+	status, body, err := k8sRequest("GET", "/apis/kueue.x-k8s.io/v1beta1/clusterqueues/"+name, "", nil, k8sToken)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case status == http.StatusNotFound:
+		return false, nil
+	case status != http.StatusOK:
+		return false, fmt.Errorf("getting ClusterQueue %s returned %d: %s", name, status, truncateBody(body))
+	}
+	var cq struct {
+		Metadata struct {
+			Labels map[string]string `json:"labels"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(body, &cq); err != nil {
+		return false, fmt.Errorf("parsing ClusterQueue %s: %w", name, err)
+	}
+	return labelValue(cq.Metadata.Labels, labelUntil) == "" && labelValue(cq.Metadata.Labels, labelDraining) == "", nil
 }
 
 // namespaceForCQ derives the Kubernetes namespace holding a ClusterQueue's
 // LocalQueue and HardwareProfiles from its namespace label. ClusterQueues
 // created before every CQ carried the label fall back to the name: the
-// "system-" prefix stripped for system bookings, the name itself otherwise.
+// "system-" prefix stripped for system bookings of earlier releases, the name
+// itself otherwise.
 func namespaceForCQ(name string, labels map[string]string) string {
 	if ns := labelValue(labels, labelNamespace); ns != "" {
 		return ns
@@ -691,15 +821,18 @@ func namespaceForCQ(name string, labels map[string]string) string {
 }
 
 // drainClusterQueue sets stopPolicy=HoldAndDrain and adds draining labels,
-// then deletes the LocalQueue and HardwareProfiles to prevent new submissions.
-func drainClusterQueue(cqName, ns string) {
+// then deletes the LocalQueue and HardwareProfiles to prevent new submissions,
+// unless keepNamespace is set (an old queue of a booked namespace: the
+// LocalQueue must keep pointing at it for Kueue to drain it).
+func drainClusterQueue(cqName, ns string, keepNamespace bool) {
 	nowStr := strconv.FormatInt(time.Now().UTC().Unix(), 10)
 
 	labels := map[string]string{
 		labelDraining:   "true",
 		labelDrainStart: nowStr,
 	}
-	// Preserve the until label so cleanExpiredReservations can still find this CQ
+	// Preserve the until label so cleanExpiredReservations can still find this
+	// CQ, and the namespace label so the cleanup paths know its namespace
 	body, err := K8sGet(fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", cqName))
 	if err == nil {
 		var existing struct {
@@ -708,8 +841,10 @@ func drainClusterQueue(cqName, ns string) {
 			} `json:"metadata"`
 		}
 		if json.Unmarshal(body, &existing) == nil {
-			if v := labelValue(existing.Metadata.Labels, labelUntil); v != "" {
-				labels[labelUntil] = v
+			for _, key := range []string{labelUntil, labelNamespace} {
+				if v := labelValue(existing.Metadata.Labels, key); v != "" {
+					labels[key] = v
+				}
 			}
 		}
 	}
@@ -731,24 +866,8 @@ func drainClusterQueue(cqName, ns string) {
 	}
 
 	// Delete LocalQueue and HardwareProfiles immediately to block new submissions
-	hpItems, err := k8sListWithLabel(
-		fmt.Sprintf("/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles", ns),
-		labelUntil,
-	)
-	if err == nil {
-		for _, hp := range hpItems {
-			if err := k8sDeletePath(fmt.Sprintf(
-				"/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles/%s", ns, hp.Name,
-			)); err != nil {
-				slog.Error("reservation drain: failed to delete HardwareProfile", "namespace", ns, "profile", hp.Name, "error", err)
-			}
-		}
-	}
-
-	if err := k8sDeletePath(fmt.Sprintf(
-		"/apis/kueue.x-k8s.io/v1beta1/namespaces/%s/localqueues/reserved", ns,
-	)); err != nil {
-		slog.Error("reservation drain: failed to delete LocalQueue", "namespace", ns, "error", err)
+	if !keepNamespace {
+		deleteNamespaceReservationObjects(ns)
 	}
 
 	slog.Info("reservation drain: initiated HoldAndDrain", "clusterqueue", cqName)
@@ -770,26 +889,42 @@ func finalizeDrainedClusterQueue(item k8sResourceItem) bool {
 		return true
 	}
 
-	// Check drain timeout
-	drainStartStr := labelValue(item.Labels, labelDrainStart)
-	if drainStartStr != "" {
-		drainStart, err := strconv.ParseInt(drainStartStr, 10, 64)
-		if err == nil && time.Now().UTC().Unix()-drainStart > drainTimeoutSeconds {
-			slog.Warn("reservation drain: force-deleting ClusterQueue after drain timeout", "clusterqueue", item.Name, "active_workloads", workloads)
-			if err := k8sDeletePath(fmt.Sprintf(
-				"/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", item.Name,
-			)); err != nil {
-				slog.Error("reservation drain: failed to force-delete ClusterQueue", "clusterqueue", item.Name, "error", err)
-			}
-			return true
+	if drainTimedOut(item) {
+		slog.Warn("reservation drain: force-deleting ClusterQueue after drain timeout", "clusterqueue", item.Name, "active_workloads", workloads)
+		if err := k8sDeletePath(fmt.Sprintf(
+			"/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", item.Name,
+		)); err != nil {
+			slog.Error("reservation drain: failed to force-delete ClusterQueue", "clusterqueue", item.Name, "error", err)
 		}
+		return true
 	}
 
 	slog.Info("reservation drain: waiting for workloads to drain", "clusterqueue", item.Name, "active_workloads", workloads)
 	return false
 }
 
+// drainTimedOut reports whether a draining ClusterQueue has exceeded the
+// drain timeout.
+func drainTimedOut(item k8sResourceItem) bool {
+	drainStart, err := strconv.ParseInt(labelValue(item.Labels, labelDrainStart), 10, 64)
+	return err == nil && time.Now().UTC().Unix()-drainStart > drainTimeoutSeconds
+}
+
+// deleteUserReservationResources deletes a ClusterQueue and the namespace's
+// LocalQueue and HardwareProfiles.
 func deleteUserReservationResources(cqName, ns string) {
+	deleteNamespaceReservationObjects(ns)
+
+	if err := k8sDeletePath(fmt.Sprintf(
+		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", cqName,
+	)); err != nil {
+		slog.Error("reservation cleanup: failed to delete ClusterQueue", "clusterqueue", cqName, "error", err)
+	}
+}
+
+// deleteNamespaceReservationObjects deletes the `reserved` LocalQueue and the
+// plugin's HardwareProfiles in a namespace.
+func deleteNamespaceReservationObjects(ns string) {
 	hpItems, err := k8sListWithLabel(
 		fmt.Sprintf("/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles", ns),
 		labelUntil,
@@ -808,12 +943,6 @@ func deleteUserReservationResources(cqName, ns string) {
 		"/apis/kueue.x-k8s.io/v1beta1/namespaces/%s/localqueues/reserved", ns,
 	)); err != nil {
 		slog.Error("reservation cleanup: failed to delete LocalQueue", "namespace", ns, "error", err)
-	}
-
-	if err := k8sDeletePath(fmt.Sprintf(
-		"/apis/kueue.x-k8s.io/v1beta1/clusterqueues/%s", cqName,
-	)); err != nil {
-		slog.Error("reservation cleanup: failed to delete ClusterQueue", "clusterqueue", cqName, "error", err)
 	}
 }
 

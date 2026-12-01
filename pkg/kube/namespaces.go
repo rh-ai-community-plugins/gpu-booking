@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
@@ -50,9 +51,9 @@ func UserNamespace(username string) string {
 }
 
 // ReservationCQName returns the ClusterQueue name of a booking owner's
-// reservation (the namespace for user bookings, "system-<ns>" for system ones).
+// reservation: the namespace the booking applies to.
 func ReservationCQName(owner string, isSystem bool) string {
-	return userReservation{User: owner, IsSystem: isSystem}.cqName()
+	return bookingNamespace(owner, isSystem)
 }
 
 // k8sRequest sends a request to the API server with the given bearer token
@@ -119,6 +120,35 @@ func CreateUserProject(ns, userToken string) error {
 	}
 	slog.Info("namespace provisioning: created project", "namespace", ns)
 	return nil
+}
+
+// ListUserProjects returns the names of the dashboard projects (label
+// opendatahub.io/dashboard=true) visible to the owner of userToken, listed
+// through the OpenShift projects API with that token: users only see the
+// projects they have access to.
+func ListUserProjects(userToken string) ([]string, error) {
+	status, body, err := k8sRequest("GET", "/apis/project.openshift.io/v1/projects?labelSelector="+url.QueryEscape("opendatahub.io/dashboard=true"), "", nil, userToken)
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, fmt.Errorf("listing projects returned %d: %s", status, truncateBody(body))
+	}
+	var list struct {
+		Items []struct {
+			Metadata struct {
+				Name string `json:"name"`
+			} `json:"metadata"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, fmt.Errorf("parsing project list: %w", err)
+	}
+	names := make([]string, 0, len(list.Items))
+	for _, item := range list.Items {
+		names = append(names, item.Metadata.Name)
+	}
+	return names, nil
 }
 
 // provisionNamespace adds the Kueue/dashboard labels and a `default`

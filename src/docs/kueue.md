@@ -88,13 +88,13 @@ Each sync cycle:
 
 ### System reservations
 
-When an administrator creates a [system booking](making-bookings) for a namespace (e.g. `shared-maas`), the reservation is materialized in that existing namespace rather than a `user-` namespace:
+When someone [books for a project they administer](making-bookings) (e.g. `shared-maas`), the reservation is materialized in that existing namespace rather than a `user-` namespace:
 
-- **ClusterQueue** `system-<namespace>` scoped to the target namespace via its namespaceSelector
+- **ClusterQueue** named after the namespace (`shared-maas`), scoped to it via its namespaceSelector
 - **LocalQueue** `reserved` created inside the target namespace
 - **HardwareProfile(s)** `reserved-<resource>` created inside the target namespace, so workloads in that namespace can select the reserved quota
 
-User reservations follow the `user-<username>` namespace model. Both types expire and drain through the same `until` label mechanism.
+User reservations follow the `user-<username>` namespace model. All active bookings for one namespace share its single ClusterQueue, and all expire and drain through the same `until` label mechanism.
 
 ---
 

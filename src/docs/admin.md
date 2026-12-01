@@ -81,7 +81,7 @@ The main table lists all bookings with sortable columns:
 | Column | Description |
 |--------|-------------|
 | **ID** | Unique booking identifier (deterministic for Kueue bookings, random for user bookings) |
-| **User** | The booking owner (OpenShift username, Kueue namespace, or target namespace for admin-created system bookings) |
+| **User** | The booking owner (OpenShift username, Kueue namespace, or target project for system bookings) |
 | **Resource** | GPU resource type (e.g. `nvidia.com/gpu`, `nvidia.com/mig-*`) |
 | **Slot** | Slot index (0-based) |
 | **Date** | Booking date (YYYY-MM-DD) |
@@ -97,7 +97,7 @@ Click any sortable column header to sort ascending; click again to reverse.
 
 ## System Bookings
 
-Cluster administrators and **namespace administrators** (users who can create RoleBindings in the target namespace) can create **system bookings** from the booking dialog on the Bookings page -- reservations for a namespace rather than for themselves (e.g. `demo-maas` for shared MaaS model-serving capacity). See [Making Bookings](making-bookings) for creation details.
+A booking made for a project other than the creator's own namespace is a **system booking**. Any user can make one from the **Book for** selector of the booking dialog for a dashboard project they administer (they can create RoleBindings in it); cluster administrators can pick any dashboard project (e.g. `demo-maas` for shared MaaS model-serving capacity). See [Making Bookings](making-bookings) for details.
 
 In the bookings table, system bookings show the **target namespace** in the User column with a blue **system** badge. The creating user is recorded in the audit log and in the booking's email field.
 

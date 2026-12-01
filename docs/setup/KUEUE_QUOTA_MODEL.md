@@ -138,7 +138,7 @@ metadata:
 value: 10000
 ```
 
-**(Per-user / per-namespace) reservation queues** — created by the plugin, see below.
+**Reservation queues** (one per booked namespace, named after it) — created by the plugin, see below.
 
 ### LocalQueues
 
@@ -148,7 +148,7 @@ LocalQueues are the namespace-scoped entry point workloads submit to. A typical 
 |---|---|---|
 | `unreserved` | `unreserved` | Best-effort work, borrows idle capacity |
 | `default` | `default` | CPU-only work (optional) |
-| `reserved` | `user-<username>` / `system-<namespace>` | Created by the plugin for a booking |
+| `reserved` | `<namespace>` (e.g. `user-alice`, `team-x`) | Created by the plugin for a booking |
 
 ```yaml
 apiVersion: kueue.x-k8s.io/v1beta1
@@ -235,7 +235,8 @@ spec:
 
 CPU/memory follow the GPU config's *share* model: each resource type has a `gpuEquivalent`
 share (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), and the quota is `share × totalCPU/memory`,
-with floors of 2 CPU / 8Gi. The user's namespace must already exist: the plugin does not create namespaces.
+with floors of 2 CPU / 8Gi. The user's namespace is created at their first booking when
+`userNamespaces.provision=true` and they may create projects (see [CONFIGURE.md](CONFIGURE.md)).
 
 **2. LocalQueue `reserved`** in `user-alice`, pointing at `user-alice`.
 
@@ -243,10 +244,36 @@ with floors of 2 CPU / 8Gi. The user's namespace must already exist: the plugin 
 `scheduling.kueue.localQueueName: reserved` — this is the profile users pick in the workbench
 launcher to land on their protected quota.
 
-**System bookings** (admin-created for an existing namespace such as a shared model-serving
-project) follow the same pattern but target the namespace directly: ClusterQueue
-`system-<namespace>`, a `reserved` LocalQueue and `reserved-<resource>` HardwareProfiles inside
-the target namespace, plus a `gpubooking.openshift.io/namespace` label on the ClusterQueue for cleanup.
+**Bookings for another project** (system bookings, made by an admin of that project or a
+cluster admin, e.g. for a team or shared model-serving project) follow the same pattern in that
+namespace: ClusterQueue named after the namespace, a `reserved` LocalQueue and
+`reserved-<resource>` HardwareProfiles inside it. Every ClusterQueue carries a
+`gpubooking.openshift.io/namespace` label for cleanup.
+
+There is **one ClusterQueue per namespace**: the active user bookings of the namespace's owner
+and all system bookings for it are summed into its quota (CPU/memory included), with the latest
+booking end as its `until`. The plugin never takes over a ClusterQueue it did not create: a
+booking for a namespace whose name is already used by such a ClusterQueue (e.g. a namespace
+named `unreserved`) is refused with a conflict error, and the sync does not apply (nor subtract
+from the cohort) a reservation it could not create.
+
+**Upgrading from 0.2.x:** system bookings used `system-<namespace>` ClusterQueues. Kueue finds
+an admitted workload's ClusterQueue through its LocalQueue, so the old queue is drained
+*before* the namespace's `reserved` LocalQueue moves:
+
+1. First sync after the upgrade: `system-<namespace>` gets `stopPolicy: HoldAndDrain`; the
+   `reserved` LocalQueue and `reserved-*` HardwareProfiles stay on it, so Kueue evicts its
+   running workloads, which re-queue and wait. The reservation keeps counting against the
+   cohort.
+2. Once nothing is admitted on it (or after the 30-minute drain timeout), the sync deletes
+   `system-<namespace>`.
+3. On the next sync after it is gone, the plugin creates the `<namespace>` ClusterQueue and
+   recreates the `reserved` LocalQueue on it (a LocalQueue's ClusterQueue cannot change); the
+   waiting workloads are admitted there.
+
+Expect the namespace's reserved quota to be unavailable for one or two sync cycles (2 minutes
+each) during the switch. Old queues of namespaces that are no longer booked are drained and
+removed like expired reservations.
 
 ### Expiry and cleanup
 
@@ -258,6 +285,7 @@ booked slot). A cleaner loop every 2 minutes:
 2. Drains ClusterQueues with no remaining bookings (graceful two-phase drain; workloads finish
    or re-queue, force-deleted after 30 minutes)
 3. Deletes the ClusterQueue, `reserved` LocalQueue and `reserved-*` HardwareProfiles once empty
+   (the LocalQueue and HardwareProfiles stay when the namespace still has an active reservation)
 
 Cancelling a booking triggers the same sync immediately, so the Kueue footprint tracks the
 calendar.
@@ -276,7 +304,8 @@ Two supported operating models:
 
 The two compose: many deployments manage the *baseline* (flavor, `unreserved` cohort and
 queues, `default` profiles) in Git while letting the plugin own the per-reservation objects —
-the plugin only touches objects it names itself (`user-*`, `system-*`, `reserved*`). If you use
+the plugin only touches the ClusterQueues it labels (`gpubooking.openshift.io/until`) and the
+`reserved*` LocalQueues and HardwareProfiles. If you use
 ArgoCD over the shared objects, add an `ignoreDifferences` on `/spec/resourceGroups` for
 `ClusterQueue`/`Cohort` so syncs don't revert the quota the plugin subtracts for reservations,
 and set `kueue.manageBaseline=false` so the plugin does not create the flavor and `unreserved`
@@ -294,7 +323,7 @@ On clusters where Kueue quota (rather than live node discovery) is the source of
 |---|---|---|---|
 | `unreserved` | `Never` | (default) | Can run on spare capacity, never evicts anyone |
 | `unreserved-priority` | `LowerPriority` | `LowerPriority` (threshold 100) | May preempt lower-priority borrowers |
-| `user-*` / `system-*` | `Any` | `Never` | Reclaims its full reservation from any borrower |
+| Reservation queues (`<namespace>`) | `Any` | `Never` | Reclaims its full reservation from any borrower |
 
 Preempted workloads surface in the plugin's booking page (preempted-workloads banner) and in
 Kueue as `Evicted`/`Preempted` conditions on the Workload.

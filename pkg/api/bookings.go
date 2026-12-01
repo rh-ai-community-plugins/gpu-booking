@@ -79,7 +79,39 @@ func validateSystemBookingTarget(ctx context.Context, user *UserInfo, target str
 	if !allowed {
 		return fmt.Sprintf("you are not an admin of namespace %s", target), http.StatusForbidden
 	}
+	return checkReservationQueue(target)
+}
+
+// clusterQueueConflictFn reports whether a ClusterQueue the plugin does not
+// manage already has the name of a namespace's reservation queue. Skipped
+// without a Kubernetes client (local development). Overridden in tests.
+var clusterQueueConflictFn = func(ns string) (bool, error) {
+	if !kube.K8sAvailable() {
+		return false, nil
+	}
+	return kube.UnmanagedClusterQueueExists(ns)
+}
+
+// checkReservationQueue refuses bookings for a namespace whose reservation
+// ClusterQueue (named after the namespace) could not be created because an
+// unmanaged ClusterQueue has that name. Returns "" on success.
+func checkReservationQueue(ns string) (string, int) {
+	conflict, err := clusterQueueConflictFn(ns)
+	if err != nil {
+		slog.Error("ClusterQueue check failed", "namespace", ns, "error", err)
+		return "namespace_check_failed", http.StatusInternalServerError
+	}
+	if conflict {
+		return fmt.Sprintf("a ClusterQueue named %s exists and is not managed by the plugin", ns), http.StatusConflict
+	}
 	return "", 0
+}
+
+// isSystemTarget reports whether a booking's targetNamespace makes it a
+// system booking: any namespace other than the user's own, which stays a
+// normal user booking.
+func isSystemTarget(user *UserInfo, target string) bool {
+	return target != "" && target != kube.UserNamespace(user.Username)
 }
 
 // canManageBooking reports whether the user may cancel/delete the booking
@@ -191,13 +223,13 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// System booking: creating a reservation for a namespace (e.g. shared
-	// model-serving capacity) rather than for oneself. Allowed for cluster
+	// Booking for another namespace (a project the user administers, e.g.
+	// shared model-serving capacity) is a system booking. Allowed for cluster
 	// admins and admins of the target namespace.
 	bookingType := database.BookingTypeUser
 	bookingOwner := user.Username
 	createdBy := ""
-	if req.TargetNamespace != "" {
+	if isSystemTarget(user, req.TargetNamespace) {
 		if msg, status := validateSystemBookingTarget(ctx, user, req.TargetNamespace); msg != "" {
 			HttpError(w, status, msg)
 			return
@@ -205,6 +237,9 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := checkReservationQueue(kube.UserNamespace(user.Username)); msg != "" {
+		HttpError(w, status, msg)
+		return
 	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
 		HttpError(w, status, msg)
 		return
@@ -471,12 +506,12 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// System booking: creating a reservation for a namespace rather than for
-	// oneself. Allowed for cluster admins and admins of the target namespace.
+	// Booking for another namespace is a system booking. Allowed for cluster
+	// admins and admins of the target namespace.
 	bookingType := database.BookingTypeUser
 	bookingOwner := user.Username
 	createdBy := ""
-	if req.TargetNamespace != "" {
+	if isSystemTarget(user, req.TargetNamespace) {
 		if msg, status := validateSystemBookingTarget(ctx, user, req.TargetNamespace); msg != "" {
 			HttpError(w, status, msg)
 			return
@@ -484,6 +519,9 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := checkReservationQueue(kube.UserNamespace(user.Username)); msg != "" {
+		HttpError(w, status, msg)
+		return
 	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
 		HttpError(w, status, msg)
 		return

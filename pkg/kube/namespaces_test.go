@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -14,8 +15,8 @@ import (
 )
 
 type recordedRequest struct {
-	Method, Path, ContentType, Token string
-	Body                             map[string]any
+	Method, Path, ContentType, Token, Query string
+	Body                                    map[string]any
 }
 
 // fakeAPIServer serves canned responses keyed by "METHOD path" and records
@@ -32,7 +33,7 @@ func fakeAPIServer(t *testing.T, responses map[string]struct {
 		var body map[string]any
 		json.Unmarshal(raw, &body)
 		mu.Lock()
-		reqs = append(reqs, recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), body})
+		reqs = append(reqs, recordedRequest{r.Method, r.URL.Path, r.Header.Get("Content-Type"), strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), r.URL.RawQuery, body})
 		mu.Unlock()
 		resp, ok := responses[r.Method+" "+r.URL.Path]
 		if !ok {
@@ -68,8 +69,8 @@ func TestUserNamespace(t *testing.T) {
 			t.Errorf("ReservationCQName(%q, user) = %q, want %q", c.user, got, c.want)
 		}
 	}
-	if got := ReservationCQName("demo-maas", true); got != "system-demo-maas" {
-		t.Errorf("ReservationCQName(system) = %q, want system-demo-maas", got)
+	if got := ReservationCQName("demo-maas", true); got != "demo-maas" {
+		t.Errorf("ReservationCQName(system) = %q, want demo-maas", got)
 	}
 }
 
@@ -237,5 +238,42 @@ func TestEnsureBaseline_LeavesExistingFlavor(t *testing.T) {
 		if r.Path == "/apis/kueue.x-k8s.io/v1beta1/resourceflavors" || r.Path == "/api/v1/nodes" {
 			t.Errorf("unexpected %s %s with an existing flavor", r.Method, r.Path)
 		}
+	}
+}
+
+func TestListUserProjects_UsesUserToken(t *testing.T) {
+	reqs, mu := fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /apis/project.openshift.io/v1/projects": {200, `{"items":[{"metadata":{"name":"team-a"}},{"metadata":{"name":"team-b"}}]}`},
+	})
+	got, err := ListUserProjects("user-token")
+	if err != nil {
+		t.Fatalf("ListUserProjects: %v", err)
+	}
+	if len(got) != 2 || got[0] != "team-a" || got[1] != "team-b" {
+		t.Errorf("projects = %v, want [team-a team-b]", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*reqs) != 1 || (*reqs)[0].Token != "user-token" {
+		t.Fatalf("requests = %+v, want one request with the user's token", *reqs)
+	}
+	q, _ := url.ParseQuery((*reqs)[0].Query)
+	if got := q.Get("labelSelector"); got != "opendatahub.io/dashboard=true" {
+		t.Errorf("labelSelector = %q, want opendatahub.io/dashboard=true", got)
+	}
+}
+
+func TestListUserProjects_Error(t *testing.T) {
+	fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /apis/project.openshift.io/v1/projects": {403, `{}`},
+	})
+	if _, err := ListUserProjects("user-token"); err == nil {
+		t.Error("expected an error on 403")
 	}
 }

@@ -21,6 +21,7 @@ import {
   adminToggleReservationSync,
   getPreemptedWorkloads,
   getHealth,
+  getNamespaces,
 } from './api';
 
 function jsonResponse(data: unknown, status = 200) {
@@ -61,6 +62,23 @@ describe('getAuthInfo', () => {
         }),
       }),
     );
+  });
+});
+
+describe('getNamespaces', () => {
+  it('fetches /namespaces', async () => {
+    const data = {
+      namespaces: [
+        { name: 'user-alice', default: true },
+        { name: 'team-x', default: false },
+      ],
+    };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await getNamespaces();
+
+    expect(result).toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith(`${PROXY_BASE}/namespaces`, expect.anything());
   });
 });
 

@@ -1,11 +1,16 @@
 package kube
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -55,8 +60,8 @@ func TestActiveReservations_UTC_FullDay(t *testing.T) {
 	if len(res) != 1 {
 		t.Fatalf("expected 1 reservation, got %d", len(res))
 	}
-	if res[0].User != "alice" {
-		t.Errorf("user = %q, want alice", res[0].User)
+	if res[0].Namespace != "user-alice" {
+		t.Errorf("namespace = %q, want user-alice", res[0].Namespace)
 	}
 	if res[0].Resources["nvidia.com/gpu"] != 1 {
 		t.Errorf("gpu count = %d, want 1", res[0].Resources["nvidia.com/gpu"])
@@ -95,8 +100,8 @@ func TestActiveReservations_AEST_FullDay(t *testing.T) {
 	if len(res) != 1 {
 		t.Fatalf("AEST booking should be active at May 3 22:00 UTC, got %d reservations", len(res))
 	}
-	if res[0].User != "bob" {
-		t.Errorf("user = %q, want bob", res[0].User)
+	if res[0].Namespace != "user-bob" {
+		t.Errorf("namespace = %q, want user-bob", res[0].Namespace)
 	}
 }
 
@@ -211,8 +216,8 @@ func TestActiveReservations_MultipleUsers_DifferentTZ(t *testing.T) {
 	if len(res) != 1 {
 		t.Fatalf("expected 1 reservation (only EST), got %d", len(res))
 	}
-	if res[0].User != "est-user" {
-		t.Errorf("expected est-user, got %q", res[0].User)
+	if res[0].Namespace != "user-est-user" {
+		t.Errorf("expected user-est-user, got %q", res[0].Namespace)
 	}
 }
 
@@ -309,11 +314,8 @@ func TestActiveReservations_SystemBooking(t *testing.T) {
 	if len(res) != 1 {
 		t.Fatalf("expected 1 reservation, got %d", len(res))
 	}
-	if res[0].User != "demo-maas" {
-		t.Errorf("user = %q, want demo-maas (target namespace)", res[0].User)
-	}
-	if !res[0].IsSystem {
-		t.Error("IsSystem = false, want true")
+	if res[0].Namespace != "demo-maas" {
+		t.Errorf("namespace = %q, want demo-maas (target namespace)", res[0].Namespace)
 	}
 	if res[0].Resources["nvidia.com/gpu"] != 1 {
 		t.Errorf("gpu count = %d, want 1", res[0].Resources["nvidia.com/gpu"])
@@ -323,8 +325,8 @@ func TestActiveReservations_SystemBooking(t *testing.T) {
 func TestActiveReservations_UserAndSystemSeparate(t *testing.T) {
 	setupTestDB(t)
 
-	// User booking and system booking must produce separate reservations,
-	// never merged (grouping is by booking type + user).
+	// A user booking and a system booking for different namespaces stay
+	// separate reservations.
 	insertBooking(t, "b1", "alice", "nvidia.com/gpu", 0, "2026-05-04", 0, 24, 0)
 	insertBookingWithType(t, database.BookingTypeSystem, "b2", "demo-maas", "nvidia.com/gpu", 1, "2026-05-04", 0, 24, 0)
 
@@ -339,39 +341,55 @@ func TestActiveReservations_UserAndSystemSeparate(t *testing.T) {
 
 	found := map[string]userReservation{}
 	for _, r := range res {
-		found[r.User] = r
+		found[r.Namespace] = r
 	}
-	alice, ok := found["alice"]
-	if !ok || alice.IsSystem {
-		t.Errorf("expected alice user reservation (IsSystem=false), got %+v", alice)
+	if _, ok := found["user-alice"]; !ok {
+		t.Errorf("expected a user-alice reservation, got %+v", res)
 	}
-	sys, ok := found["demo-maas"]
-	if !ok || !sys.IsSystem {
-		t.Errorf("expected demo-maas system reservation (IsSystem=true), got %+v", sys)
+	if _, ok := found["demo-maas"]; !ok {
+		t.Errorf("expected a demo-maas reservation, got %+v", res)
 	}
 }
 
-func TestCQNaming(t *testing.T) {
-	userRes := userReservation{User: "alice"}
-	if got := userRes.cqName(); got != "user-alice" {
-		t.Errorf("cqName() = %q, want user-alice", got)
+func TestActiveReservations_UserAndSystemSameNamespaceMerged(t *testing.T) {
+	setupTestDB(t)
+
+	// Alice books 1 GPU for herself (user-alice) until 18:00; a project admin
+	// books 2 more GPUs for user-alice (system booking) for the whole day.
+	insertBooking(t, "b1", "alice", "nvidia.com/gpu", 0, "2026-05-04", 0, 18, 0)
+	insertBookingWithType(t, database.BookingTypeSystem, "b2", "user-alice", "nvidia.com/gpu", 1, "2026-05-04", 0, 24, 0)
+	insertBookingWithType(t, database.BookingTypeSystem, "b3", "user-alice", "nvidia.com/gpu", 2, "2026-05-04", 0, 24, 0)
+
+	now := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
+	res, err := getActiveReservationsAt(now)
+	if err != nil {
+		t.Fatalf("getActiveReservationsAt: %v", err)
 	}
-	if got := userRes.namespace(); got != "user-alice" {
-		t.Errorf("namespace() = %q, want user-alice", got)
+	if len(res) != 1 {
+		t.Fatalf("expected 1 reservation for user-alice, got %d: %+v", len(res), res)
+	}
+	r := res[0]
+	if r.Namespace != "user-alice" {
+		t.Errorf("namespace = %q, want user-alice", r.Namespace)
+	}
+	if r.Resources["nvidia.com/gpu"] != 3 {
+		t.Errorf("gpu count = %d, want 3 (summed)", r.Resources["nvidia.com/gpu"])
+	}
+	if want := time.Date(2026, 5, 5, 0, 0, 0, 0, time.UTC).Unix(); r.Until != want {
+		t.Errorf("until = %d, want %d (latest end)", r.Until, want)
 	}
 
-	// Usernames with @domain sanitize to the short name
-	emailRes := userReservation{User: "cluster-admin@redhat.com"}
-	if got := emailRes.cqName(); got != "user-cluster-admin" {
-		t.Errorf("cqName() = %q, want user-cluster-admin", got)
+	// CPU/memory are the sum over the merged slots, same as one booking of 3.
+	setupTestDB(t)
+	for i, id := range []string{"c1", "c2", "c3"} {
+		insertBooking(t, id, "alice", "nvidia.com/gpu", i, "2026-05-04", 0, 24, 0)
 	}
-
-	sysRes := userReservation{User: "demo-maas", IsSystem: true}
-	if got := sysRes.cqName(); got != "system-demo-maas" {
-		t.Errorf("cqName() = %q, want system-demo-maas", got)
+	single, err := getActiveReservationsAt(now)
+	if err != nil || len(single) != 1 {
+		t.Fatalf("getActiveReservationsAt: %v, %d reservations", err, len(single))
 	}
-	if got := sysRes.namespace(); got != "demo-maas" {
-		t.Errorf("namespace() = %q, want demo-maas (target namespace, not a user- ns)", got)
+	if r.CPU != single[0].CPU || r.Memory != single[0].Memory {
+		t.Errorf("cpu/memory = %d/%d, want %d/%d", r.CPU, r.Memory, single[0].CPU, single[0].Memory)
 	}
 }
 
@@ -434,8 +452,8 @@ func TestActiveReservations_IST_HalfHourOffset(t *testing.T) {
 	if len(res) != 1 {
 		t.Fatalf("IST booking should be active at May 3 22:00 UTC, got %d reservations", len(res))
 	}
-	if res[0].User != "priya" {
-		t.Errorf("user = %q, want priya", res[0].User)
+	if res[0].Namespace != "user-priya" {
+		t.Errorf("namespace = %q, want user-priya", res[0].Namespace)
 	}
 
 	// At May 3 18:00 UTC (30 minutes before UTC window opens) — should NOT be active.
@@ -464,75 +482,487 @@ func TestActiveReservations_IST_HalfHourOffset(t *testing.T) {
 	}
 }
 
-func TestApplyUserReservation_SystemLQClusterQueue(t *testing.T) {
+func TestApplyUserReservation_CQNamedAfterNamespace(t *testing.T) {
 	var mu sync.Mutex
-	lqBodies := map[string]map[string]any{}
+	var calls []string
+	applied := map[string]map[string]any{}
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		var manifest map[string]any
 		json.Unmarshal(body, &manifest)
-
-		if manifest["kind"] == "LocalQueue" {
-			mu.Lock()
-			lqBodies[r.URL.Path] = manifest
-			mu.Unlock()
+		mu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Method == "PATCH" && manifest["kind"] != nil {
+			applied[manifest["kind"].(string)+" "+r.URL.Path] = manifest
 		}
+		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == "GET" && strings.HasPrefix(r.URL.Path, "/apis/kueue.x-k8s.io/v1beta1/clusterqueues/") {
+			w.WriteHeader(http.StatusNotFound)
+			w.Write([]byte(`{}`))
+			return
+		}
+		// demo-maas still has the LocalQueue of the old system-demo-maas queue.
+		if r.Method == "GET" && r.URL.Path == "/apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/localqueues/reserved" {
+			w.Write([]byte(`{"metadata":{"name":"reserved"},"spec":{"clusterQueue":"system-demo-maas"}}`))
+			return
+		}
 		w.Write([]byte(`{"metadata":{}}`))
 	}))
 	defer ts.Close()
 
 	origHost, origToken, origClient := k8sHost, k8sToken, k8sHTTPClient
-	k8sHost = ts.URL
-	k8sToken = "test-token"
-	k8sHTTPClient = ts.Client()
+	k8sHost, k8sToken, k8sHTTPClient = ts.URL, "test-token", ts.Client()
 	defer func() { k8sHost, k8sToken, k8sHTTPClient = origHost, origToken, origClient }()
 
-	// System booking: namespace=demo-maas, CQ=system-demo-maas
-	sysRes := userReservation{
-		User:      "demo-maas",
-		IsSystem:  true,
-		Resources: map[string]int{"nvidia.com/gpu": 1},
-		CPU:       2,
-		Memory:    8,
-		Until:     time.Now().Add(time.Hour).Unix(),
-	}
-	if err := applyUserReservation(sysRes); err != nil {
-		t.Fatalf("applyUserReservation (system): %v", err)
+	for _, ns := range []string{"demo-maas", "user-alice"} {
+		res := userReservation{
+			Namespace: ns,
+			Resources: map[string]int{"nvidia.com/gpu": 1},
+			CPU:       2,
+			Memory:    8,
+			Until:     time.Now().Add(time.Hour).Unix(),
+		}
+		if err := applyUserReservation(res); err != nil {
+			t.Fatalf("applyUserReservation(%s): %v", ns, err)
+		}
+
+		cq, ok := applied["ClusterQueue /apis/kueue.x-k8s.io/v1beta1/clusterqueues/"+ns]
+		if !ok {
+			t.Fatalf("no ClusterQueue %s applied", ns)
+		}
+		labels := cq["metadata"].(map[string]any)["labels"].(map[string]any)
+		if labels[labelNamespace] != ns {
+			t.Errorf("CQ %s namespace label = %v, want %s", ns, labels[labelNamespace], ns)
+		}
+		lq, ok := applied["LocalQueue /apis/kueue.x-k8s.io/v1beta1/namespaces/"+ns+"/localqueues/reserved"]
+		if !ok {
+			t.Fatalf("no LocalQueue applied in %s", ns)
+		}
+		if got := lq["spec"].(map[string]any)["clusterQueue"]; got != ns {
+			t.Errorf("LQ in %s clusterQueue = %v, want %s", ns, got, ns)
+		}
 	}
 
-	lqPath := "/apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/localqueues/reserved"
-	lq, ok := lqBodies[lqPath]
-	if !ok {
-		t.Fatalf("no LocalQueue PATCH to %s", lqPath)
+	// The old LocalQueue (immutable clusterQueue) is deleted before the new
+	// one is applied; user-alice's (no clusterQueue reported) is not.
+	lqDelete := "DELETE /apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/localqueues/reserved"
+	lqApply := "PATCH /apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/localqueues/reserved"
+	delIdx, applyIdx := -1, -1
+	for i, c := range calls {
+		if c == lqDelete && delIdx < 0 {
+			delIdx = i
+		}
+		if c == lqApply {
+			applyIdx = i
+		}
+		if c == "DELETE /apis/kueue.x-k8s.io/v1beta1/namespaces/user-alice/localqueues/reserved" {
+			t.Errorf("user-alice LocalQueue should not be deleted")
+		}
 	}
-	spec := lq["spec"].(map[string]any)
-	if got := spec["clusterQueue"]; got != "system-demo-maas" {
-		t.Errorf("system LQ clusterQueue = %q, want system-demo-maas", got)
+	if delIdx < 0 || applyIdx < delIdx {
+		t.Errorf("expected %q before %q, calls: %v", lqDelete, lqApply, calls)
+	}
+}
+
+func TestApplyUserReservation_RefusesForeignClusterQueue(t *testing.T) {
+	var mu sync.Mutex
+	var patched []string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "PATCH" {
+			mu.Lock()
+			patched = append(patched, r.URL.Path)
+			mu.Unlock()
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// An unlabeled ClusterQueue named like the namespace already exists.
+		w.Write([]byte(`{"metadata":{"name":"unreserved","labels":{"team":"x"}}}`))
+	}))
+	defer ts.Close()
+	origHost, origToken, origClient := k8sHost, k8sToken, k8sHTTPClient
+	k8sHost, k8sToken, k8sHTTPClient = ts.URL, "test-token", ts.Client()
+	defer func() { k8sHost, k8sToken, k8sHTTPClient = origHost, origToken, origClient }()
+
+	err := applyUserReservation(userReservation{Namespace: "unreserved", Resources: map[string]int{"nvidia.com/gpu": 1}, CPU: 2, Memory: 8, Until: time.Now().Add(time.Hour).Unix()})
+	if err == nil {
+		t.Fatal("expected an error for a ClusterQueue not managed by the plugin")
+	}
+	if len(patched) != 0 {
+		t.Errorf("nothing should be applied, got PATCH %v", patched)
+	}
+}
+
+// fakeKueue is a small stateful Kueue API: ClusterQueues (labels, stop
+// policy, admitted workloads), `reserved` LocalQueues (clusterQueue is
+// immutable, like in Kueue) and HardwareProfiles. Every call is recorded.
+type fakeKueue struct {
+	mu        sync.Mutex
+	cqs       map[string]map[string]string // name -> labels
+	stop      map[string]string            // name -> spec.stopPolicy
+	running   map[string]int               // name -> admitted workloads
+	pending   map[string]int               // name -> pending workloads
+	failPatch map[string]bool              // ClusterQueue names whose apply fails
+	lqs       map[string]string            // namespace -> clusterQueue
+	cohortGPU string
+	calls     []string
+}
+
+func newFakeKueue(t *testing.T) *fakeKueue {
+	t.Helper()
+	f := &fakeKueue{cqs: map[string]map[string]string{}, stop: map[string]string{}, running: map[string]int{}, pending: map[string]int{}, failPatch: map[string]bool{}, lqs: map[string]string{}}
+	ts := httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(ts.Close)
+	origHost, origToken, origClient := k8sHost, k8sToken, k8sHTTPClient
+	k8sHost, k8sToken, k8sHTTPClient = ts.URL, "test-token", ts.Client()
+	t.Cleanup(func() { k8sHost, k8sToken, k8sHTTPClient = origHost, origToken, origClient })
+	return f
+}
+
+func (f *fakeKueue) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	raw, _ := io.ReadAll(r.Body)
+	var body map[string]any
+	json.Unmarshal(raw, &body)
+	w.Header().Set("Content-Type", "application/json")
+
+	const cqBase = "/apis/kueue.x-k8s.io/v1beta1/clusterqueues"
+	path := r.URL.Path
+	switch {
+	case path == cqBase && r.Method == "GET":
+		sel := r.URL.Query().Get("labelSelector")
+		var items []string
+		for name, labels := range f.cqs {
+			if _, ok := labels[sel]; ok {
+				lj, _ := json.Marshal(labels)
+				items = append(items, fmt.Sprintf(`{"metadata":{"name":%q,"labels":%s}}`, name, lj))
+			}
+		}
+		fmt.Fprintf(w, `{"items":[%s]}`, strings.Join(items, ","))
+	case strings.HasPrefix(path, cqBase+"/"):
+		name := strings.TrimPrefix(path, cqBase+"/")
+		labels, exists := f.cqs[name]
+		switch r.Method {
+		case "GET":
+			if !exists {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{}`))
+				return
+			}
+			lj, _ := json.Marshal(labels)
+			fmt.Fprintf(w, `{"metadata":{"name":%q,"labels":%s},"status":{"admittedWorkloads":%d,"pendingWorkloads":%d}}`, name, lj, f.running[name], f.pending[name])
+		case "PATCH":
+			if f.failPatch[name] {
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`{}`))
+				return
+			}
+			newLabels := map[string]string{}
+			for k, v := range body["metadata"].(map[string]any)["labels"].(map[string]any) {
+				newLabels[k] = v.(string)
+			}
+			f.cqs[name] = newLabels
+			f.stop[name], _ = body["spec"].(map[string]any)["stopPolicy"].(string)
+			w.Write([]byte(`{}`))
+		case "DELETE":
+			delete(f.cqs, name)
+			w.Write([]byte(`{}`))
+		}
+	case strings.HasSuffix(path, "/localqueues/reserved"):
+		ns := strings.Split(path, "/")[5]
+		cq, exists := f.lqs[ns]
+		switch r.Method {
+		case "GET":
+			if !exists {
+				w.WriteHeader(http.StatusNotFound)
+				w.Write([]byte(`{}`))
+				return
+			}
+			fmt.Fprintf(w, `{"spec":{"clusterQueue":%q}}`, cq)
+		case "PATCH":
+			want := body["spec"].(map[string]any)["clusterQueue"].(string)
+			if exists && cq != want {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				w.Write([]byte(`{"message":"spec.clusterQueue: field is immutable"}`))
+				return
+			}
+			f.lqs[ns] = want
+			w.Write([]byte(`{}`))
+		case "DELETE":
+			delete(f.lqs, ns)
+			w.Write([]byte(`{}`))
+		}
+	case strings.HasSuffix(path, "/hardwareprofiles") && r.Method == "GET":
+		w.Write([]byte(`{"items":[{"metadata":{"name":"reserved-gpu"}}]}`))
+	case path == "/apis/kueue.x-k8s.io/v1beta1/cohorts/unreserved":
+		for _, rg := range body["spec"].(map[string]any)["resourceGroups"].([]any) {
+			for _, fl := range rg.(map[string]any)["flavors"].([]any) {
+				for _, res := range fl.(map[string]any)["resources"].([]any) {
+					if m := res.(map[string]any); m["name"] == "nvidia.com/gpu" {
+						f.cohortGPU = m["nominalQuota"].(string)
+					}
+				}
+			}
+		}
+		w.Write([]byte(`{}`))
+	default:
+		w.Write([]byte(`{}`))
+	}
+}
+
+// takeCalls returns and clears the recorded calls.
+func (f *fakeKueue) takeCalls() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := strings.Join(f.calls, "\n")
+	f.calls = nil
+	return c
+}
+
+func syncTestSetup(t *testing.T) {
+	t.Helper()
+	setupTestDB(t)
+	origBaseline, origProv := ManageBaseline, NamespaceProvisioning
+	ManageBaseline, NamespaceProvisioning = false, false
+	t.Cleanup(func() { ManageBaseline, NamespaceProvisioning = origBaseline, origProv })
+}
+
+func TestSyncReservations_MigratesOldSystemQueue(t *testing.T) {
+	syncTestSetup(t)
+	today := time.Now().UTC().Format("2006-01-02")
+	insertBookingWithType(t, database.BookingTypeSystem, "b1", "demo-maas", "nvidia.com/gpu", 0, today, 0, 24, 0)
+	spec, _ := database.GPUSpecByType("nvidia.com/gpu")
+	wantCohort := strconv.Itoa(spec.Count - 1)
+
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	// State left by 0.2: system-demo-maas with running workloads, the
+	// namespace's LocalQueue on it.
+	f.cqs["system-demo-maas"] = map[string]string{labelUntil: future, labelNamespace: "demo-maas"}
+	f.running["system-demo-maas"] = 2
+	f.lqs["demo-maas"] = "system-demo-maas"
+
+	noNamespaceDeletes := func(step, calls string) {
+		t.Helper()
+		if strings.Contains(calls, "DELETE /apis/infrastructure.opendatahub.io/v1/namespaces/demo-maas/hardwareprofiles") {
+			t.Errorf("%s: demo-maas HardwareProfiles deleted:\n%s", step, calls)
+		}
 	}
 
-	// User booking: namespace=user-alice, CQ=user-alice (both match)
-	lqBodies = map[string]map[string]any{}
-	userRes := userReservation{
-		User:      "alice",
-		Resources: map[string]int{"nvidia.com/gpu": 1},
-		CPU:       2,
-		Memory:    8,
-		Until:     time.Now().Add(time.Hour).Unix(),
+	// Sync 1: drain the old queue; LocalQueue stays on it, no new queue yet.
+	SyncReservations()
+	calls := f.takeCalls()
+	if f.stop["system-demo-maas"] != "HoldAndDrain" || f.cqs["system-demo-maas"][labelDraining] != "true" {
+		t.Fatalf("sync 1: system-demo-maas not draining: stop=%q labels=%v", f.stop["system-demo-maas"], f.cqs["system-demo-maas"])
 	}
-	if err := applyUserReservation(userRes); err != nil {
-		t.Fatalf("applyUserReservation (user): %v", err)
+	if f.lqs["demo-maas"] != "system-demo-maas" {
+		t.Errorf("sync 1: LocalQueue points at %q, want system-demo-maas until it drains", f.lqs["demo-maas"])
+	}
+	if f.cqs["system-demo-maas"][labelNamespace] != "demo-maas" {
+		t.Errorf("sync 1: draining queue lost its namespace label: %v", f.cqs["system-demo-maas"])
+	}
+	if _, ok := f.cqs["demo-maas"]; ok {
+		t.Error("sync 1: new demo-maas queue created before the old one drained")
+	}
+	if f.cohortGPU != wantCohort {
+		t.Errorf("sync 1: cohort GPU quota = %s, want %s (reservation still counted)", f.cohortGPU, wantCohort)
+	}
+	noNamespaceDeletes("sync 1", calls)
+
+	// Sync 2 and the cleaner: still running workloads, nothing changes.
+	SyncReservations()
+	if err := cleanExpiredReservations(); err != nil {
+		t.Fatal(err)
+	}
+	calls = f.takeCalls()
+	if _, ok := f.cqs["system-demo-maas"]; !ok || f.lqs["demo-maas"] != "system-demo-maas" {
+		t.Fatalf("sync 2: old queue/LocalQueue changed while draining: cqs=%v lq=%q", f.cqs, f.lqs["demo-maas"])
+	}
+	noNamespaceDeletes("sync 2", calls)
+
+	// Sync 3: Kueue evicted the workloads, the old queue is deleted.
+	f.running["system-demo-maas"] = 0
+	SyncReservations()
+	calls = f.takeCalls()
+	if _, ok := f.cqs["system-demo-maas"]; ok {
+		t.Fatal("sync 3: drained system-demo-maas not deleted")
+	}
+	noNamespaceDeletes("sync 3", calls)
+
+	// Sync 4: new queue, LocalQueue recreated on it.
+	SyncReservations()
+	calls = f.takeCalls()
+	if labels, ok := f.cqs["demo-maas"]; !ok || labels[labelNamespace] != "demo-maas" {
+		t.Fatalf("sync 4: demo-maas queue = %v, want created with its namespace label", labels)
+	}
+	if f.lqs["demo-maas"] != "demo-maas" {
+		t.Errorf("sync 4: LocalQueue points at %q, want demo-maas", f.lqs["demo-maas"])
+	}
+	if !strings.Contains(calls, "DELETE /apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/localqueues/reserved") {
+		t.Errorf("sync 4: old LocalQueue should be recreated, calls:\n%s", calls)
+	}
+	if f.cohortGPU != wantCohort {
+		t.Errorf("sync 4: cohort GPU quota = %s, want %s", f.cohortGPU, wantCohort)
+	}
+	noNamespaceDeletes("sync 4", calls)
+}
+
+func TestSyncReservations_FailedApplyAndStaleQueues(t *testing.T) {
+	syncTestSetup(t)
+	today := time.Now().UTC().Format("2006-01-02")
+	insertBookingWithType(t, database.BookingTypeSystem, "b1", "team-a", "nvidia.com/gpu", 0, today, 0, 24, 0)
+	spec, _ := database.GPUSpecByType("nvidia.com/gpu")
+
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	// team-a: booked, but an admin-made ClusterQueue already has its name.
+	f.cqs["team-a"] = map[string]string{"owner": "admin"}
+	// team-y: old system queue, namespace no longer booked.
+	f.cqs["system-team-y"] = map[string]string{labelUntil: future, labelNamespace: "team-y"}
+	f.lqs["team-y"] = "system-team-y"
+
+	SyncReservations()
+	calls := f.takeCalls()
+
+	if len(f.cqs["team-a"]) != 1 || f.cqs["team-a"]["owner"] != "admin" {
+		t.Errorf("foreign team-a queue modified: %v", f.cqs["team-a"])
+	}
+	if strings.Contains(calls, "namespaces/team-a/") {
+		t.Errorf("nothing should be applied in team-a, calls:\n%s", calls)
+	}
+	if f.cohortGPU != strconv.Itoa(spec.Count) {
+		t.Errorf("cohort GPU quota = %s, want %d (failed reservation not subtracted)", f.cohortGPU, spec.Count)
+	}
+	for _, want := range []string{
+		"DELETE /apis/kueue.x-k8s.io/v1beta1/namespaces/team-y/localqueues/reserved",
+		"DELETE /apis/infrastructure.opendatahub.io/v1/namespaces/team-y/hardwareprofiles/reserved-gpu",
+		"DELETE /apis/kueue.x-k8s.io/v1beta1/clusterqueues/system-team-y",
+	} {
+		if !strings.Contains(calls, want) {
+			t.Errorf("missing %q, calls:\n%s", want, calls)
+		}
+	}
+}
+
+func TestSyncReservations_BookingEndsDuringMigration(t *testing.T) {
+	syncTestSetup(t)
+	today := time.Now().UTC().Format("2006-01-02")
+	insertBookingWithType(t, database.BookingTypeSystem, "b1", "demo-maas", "nvidia.com/gpu", 0, today, 0, 24, 0)
+
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	f.cqs["system-demo-maas"] = map[string]string{labelUntil: future, labelNamespace: "demo-maas"}
+	f.running["system-demo-maas"] = 1
+	f.lqs["demo-maas"] = "system-demo-maas"
+
+	SyncReservations() // drain starts, LocalQueue kept
+	if f.cqs["system-demo-maas"][labelDraining] != "true" || f.lqs["demo-maas"] != "system-demo-maas" {
+		t.Fatalf("sync 1: want draining old queue with the LocalQueue on it, cqs=%v lq=%q", f.cqs, f.lqs["demo-maas"])
 	}
 
-	lqPath = "/apis/kueue.x-k8s.io/v1beta1/namespaces/user-alice/localqueues/reserved"
-	lq, ok = lqBodies[lqPath]
-	if !ok {
-		t.Fatalf("no LocalQueue PATCH to %s", lqPath)
+	// The booking is cancelled while the old queue drains.
+	if _, err := database.DB().Exec("DELETE FROM bookings WHERE id = 'b1'"); err != nil {
+		t.Fatal(err)
 	}
-	spec = lq["spec"].(map[string]any)
-	if got := spec["clusterQueue"]; got != "user-alice" {
-		t.Errorf("user LQ clusterQueue = %q, want user-alice", got)
+	SyncReservations() // still one admitted workload: wait, keep everything
+	calls := f.takeCalls()
+	if _, ok := f.cqs["system-demo-maas"]; !ok || strings.Contains(calls, "DELETE /apis/kueue.x-k8s.io/v1beta1/namespaces/demo-maas/") {
+		t.Fatalf("sync 2: nothing should be deleted while a workload is admitted, calls:\n%s", calls)
+	}
+
+	// Workloads evicted; re-queued ones stay pending and must not block.
+	f.running["system-demo-maas"] = 0
+	f.pending["system-demo-maas"] = 3
+	SyncReservations()
+	calls = f.takeCalls()
+	if _, ok := f.cqs["system-demo-maas"]; ok {
+		t.Error("sync 3: drained old queue not deleted (pending workloads must not hold it)")
+	}
+	if _, ok := f.lqs["demo-maas"]; ok {
+		t.Error("sync 3: orphaned demo-maas LocalQueue not deleted")
+	}
+	if !strings.Contains(calls, "DELETE /apis/infrastructure.opendatahub.io/v1/namespaces/demo-maas/hardwareprofiles/reserved-gpu") {
+		t.Errorf("sync 3: demo-maas HardwareProfiles not deleted, calls:\n%s", calls)
+	}
+}
+
+func TestSyncReservations_WarnsOnStuckOldQueue(t *testing.T) {
+	syncTestSetup(t)
+	today := time.Now().UTC().Format("2006-01-02")
+	insertBookingWithType(t, database.BookingTypeSystem, "b1", "demo-maas", "nvidia.com/gpu", 0, today, 0, 24, 0)
+
+	var buf bytes.Buffer
+	orig := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(orig) })
+
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	started := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	f.cqs["system-demo-maas"] = map[string]string{labelUntil: future, labelNamespace: "demo-maas", labelDraining: "true", labelDrainStart: started}
+	f.running["system-demo-maas"] = 1
+	f.lqs["demo-maas"] = "system-demo-maas"
+
+	SyncReservations()
+	var warn string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(line, "level=WARN") && strings.Contains(line, "clusterqueue=system-demo-maas") {
+			warn = line
+		}
+	}
+	if warn == "" || !strings.Contains(warn, "namespace=demo-maas") || !strings.Contains(warn, "admitted_or_reserving_workloads=1") {
+		t.Errorf("want a WARN naming the stuck queue, namespace and workload count, log:\n%s", buf.String())
+	}
+	if _, ok := f.cqs["demo-maas"]; ok {
+		t.Error("new queue must wait for the old one")
+	}
+}
+
+func TestSyncReservations_TransientApplyFailureKeepsQuota(t *testing.T) {
+	syncTestSetup(t)
+	today := time.Now().UTC().Format("2006-01-02")
+	insertBookingWithType(t, database.BookingTypeSystem, "b1", "team-a", "nvidia.com/gpu", 0, today, 0, 24, 0)
+	spec, _ := database.GPUSpecByType("nvidia.com/gpu")
+
+	f := newFakeKueue(t)
+	future := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	f.cqs["team-a"] = map[string]string{labelUntil: future, labelNamespace: "team-a"}
+	f.lqs["team-a"] = "team-a"
+	f.failPatch["team-a"] = true
+
+	SyncReservations()
+	if f.cohortGPU != strconv.Itoa(spec.Count-1) {
+		t.Errorf("cohort GPU quota = %s, want %d (existing team-a queue still holds the reservation)", f.cohortGPU, spec.Count-1)
+	}
+	if _, ok := f.cqs["team-a"]; !ok || f.lqs["team-a"] != "team-a" {
+		t.Errorf("team-a queue/LocalQueue must be kept, cqs=%v lqs=%v", f.cqs, f.lqs)
+	}
+}
+
+func TestCleanExpiredReservations_SkipsOldQueues(t *testing.T) {
+	f := newFakeKueue(t)
+	past := strconv.FormatInt(time.Now().Add(-time.Hour).Unix(), 10)
+	// Expired legacy system queue (no namespace label): retired by the sync,
+	// not here. Expired user-bob queue: cleaned with its namespace objects.
+	f.cqs["system-demo-maas"] = map[string]string{labelUntil: past}
+	f.lqs["demo-maas"] = "system-demo-maas"
+	f.cqs["user-bob"] = map[string]string{labelUntil: past, labelNamespace: "user-bob"}
+	f.lqs["user-bob"] = "user-bob"
+
+	if err := cleanExpiredReservations(); err != nil {
+		t.Fatalf("cleanExpiredReservations: %v", err)
+	}
+	calls := f.takeCalls()
+	if _, ok := f.cqs["system-demo-maas"]; !ok || strings.Contains(calls, "namespaces/demo-maas/") {
+		t.Errorf("system-demo-maas and demo-maas objects must be left to the sync, calls:\n%s", calls)
+	}
+	if _, ok := f.cqs["user-bob"]; ok {
+		t.Error("expired user-bob queue not deleted")
+	}
+	if _, ok := f.lqs["user-bob"]; ok {
+		t.Error("expired user-bob LocalQueue not deleted")
 	}
 }
 

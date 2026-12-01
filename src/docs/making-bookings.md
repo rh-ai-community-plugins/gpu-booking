@@ -44,34 +44,35 @@ Click the **Book** button to create all bookings at once. The system auto-finds 
 
 ---
 
-## System Bookings (Namespace Admins)
+## Booking for a Project You Administer
 
-Cluster administrators and **namespace administrators** can create **system bookings** -- reservations for a namespace rather than for themselves, such as shared model-serving capacity. For example, reserving GPUs for the `shared-maas` namespace that hosts MaaS models. Any user who is an administrator of the target namespace (able to create RoleBindings in it) can create a system booking for it, so a team of namespace admins can manage reservations for their shared namespace without cluster-wide admin rights.
+By default a booking reserves GPUs for **your own namespace** (`user-<username>`, created on demand). You can also book for any **data science project you administer** (you can create RoleBindings in it, e.g. you have the `admin` role), such as a team project or a shared model-serving project like `shared-maas`. Cluster administrators can book for any dashboard project.
 
-### Creating a system booking
+### Choosing the project
 
 1. Open the booking dialog (right-click a date and select **Book GPU**)
-2. In the **Book as** section, select **System namespace**
-3. Enter the target namespace (e.g. `shared-maas`)
-4. Choose the date range, hours, and resources as usual
-5. Click **Book**
+2. In **Book for**, pick the project. Your own namespace is selected by default; the selector only appears when you administer at least one other project
+3. Choose the date range, hours, and resources as usual
+4. Click **Book N resources for &lt;project&gt;**
 
 <div class="alert alert-info">
   <strong>Tip</strong>
-  <p>The namespace is validated against the cluster before the booking is created -- a typo returns a <code>namespace_not_found</code> error. If you are not an administrator of the target namespace, the booking is rejected with a <em>you are not an admin of namespace &lt;name&gt;</em> error.</p>
+  <p>The list shows the dashboard projects you can see and administer. The project is checked again when you book: if you are no longer an administrator of it, the booking is rejected with a <em>you are not an admin of namespace &lt;name&gt;</em> error. If you can see a very large number of projects, only the first 50 are checked and the dialog says the list may be incomplete. If the list cannot be loaded, the dialog says so and the booking goes to your own namespace.</p>
 </div>
 
-### How system bookings appear
+### How project bookings appear
 
-- The booking shows the **namespace name** in place of a username, with a blue **system** badge
-- System bookings block user reservations exactly like any other reserved booking -- attempting to reserve a system-held slot returns a conflict
-- Like user reservations, system bookings automatically evict consumed (Kueue) bookings when created
-- System bookings created by you are shown under **My Bookings** (with a Cancel button), even though they are owned by the namespace
-- Cancelling a system booking is done by its creator, any administrator of the target namespace (via the booking API), or a cluster administrator via the [Admin Dashboard](admin)
+A booking for a project other than your own namespace is recorded as a **system booking** owned by the project:
+
+- The booking shows the **project name** in place of a username, with a blue **system** badge
+- It blocks other reservations exactly like any other reserved booking -- attempting to reserve a held slot returns a conflict
+- Like user reservations, it automatically evicts consumed (Kueue) bookings when created
+- Project bookings created by you are shown under **My Bookings** (with a Cancel button), even though they are owned by the project
+- Cancelling a project booking is done by its creator, any administrator of the project (via the booking API), or a cluster administrator via the [Admin Dashboard](admin)
 
 ### Quota and expiry
 
-System bookings behave identically to user reservations for cluster capacity: when active, a ClusterQueue scoped to the target namespace is created and the shared Cohort quota is reduced. Workloads in that namespace can use the reserved quota. When the booking expires, the reservation is drained and removed like any other.
+Project bookings behave identically to your own reservations for cluster capacity: when active, the project gets a ClusterQueue named after it, a `reserved` LocalQueue and `reserved-*` hardware profiles, and the shared Cohort quota is reduced. All active bookings for the same project (yours, your colleagues', and bookings for your own namespace made by a project admin) add up in that one queue. When the bookings expire, the reservation is drained and removed like any other.
 
 ---
 
@@ -186,9 +187,10 @@ If a booking operation fails, an error banner appears at the top of the page. Co
 | `no_slots_available` | Not enough free units for the requested resource/date/hour combination. Reduce the count or try different dates. |
 | `consumed_booking` | You tried to cancel a Kueue auto-booking. Use the Override button instead, or contact an admin. |
 | `admin_required` | You tried to create a system booking without admin permissions. |
-| `you are not an admin of namespace <name>` | You tried to create a system booking for a namespace you are not an administrator of. Ask a namespace or cluster admin to make the booking. |
-| `invalid_namespace` | The system booking namespace is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |
-| `namespace_not_found` | The system booking namespace does not exist in the cluster. Check the spelling and try again. |
+| `you are not an admin of namespace <name>` | You tried to book for a project you are not an administrator of. Ask a project or cluster admin to make the booking. |
+| `invalid_namespace` | The target project is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |
+| `a ClusterQueue named <name> exists and is not managed by the plugin` | The reservation queue of that namespace would be named `<name>`, but a ClusterQueue with that name already exists. Ask a cluster admin to rename or remove it. |
+| `namespace_not_found` | The target project does not exist in the cluster (it may have been deleted). |
 | `user_namespace_missing` | Your booking namespace does not exist and you are not allowed to create projects. Ask a cluster admin to create it. |
 | `namespace_create_failed` | Creating your booking namespace failed. Try again, or ask a cluster admin to check the backend logs. |
 | Network error | The server may be temporarily unavailable. Try refreshing the page. |

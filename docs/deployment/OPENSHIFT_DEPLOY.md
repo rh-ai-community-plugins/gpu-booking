@@ -155,7 +155,7 @@ oc delete pvc gpu-booking-data -n cp-gpu-booking
 oc delete namespace cp-gpu-booking
 ```
 
-Kueue objects created for active bookings (`user-*` / `system-*` ClusterQueues, `reserved`
+Kueue objects created for active bookings (one ClusterQueue per booked namespace, `reserved`
 LocalQueues, `reserved-*` HardwareProfiles) are not removed by the uninstall. List them with
 `oc get clusterqueues -l gpubooking.openshift.io/until`.
 

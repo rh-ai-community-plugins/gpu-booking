@@ -25,8 +25,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `flavorName` in the static GPU config (`gpuConfig.flavorName` chart value, default `h200`):
   the Kueue ResourceFlavor used when GPU discovery is off. It was hard-coded to `h200` before.
+- Book for any project you administer: the booking dialog has a **Book for** selector listing
+  your own namespace (the default) and the dashboard projects you administer (all dashboard
+  projects for cluster admins). It replaces the free-text "System namespace" field. Backed by
+  a new `GET /api/namespaces` endpoint, which lists projects with the user's own token and
+  checks at most 50 of them per request (`"truncated": true` and a note in the dialog beyond
+  that).
 
 ### Changed
+
+- One Kueue ClusterQueue per booked namespace, named after the namespace: the user bookings and
+  system bookings for the same namespace are summed into one reservation instead of two
+  ClusterQueues fighting over the namespace's `reserved` LocalQueue. System booking queues are
+  renamed from `system-<namespace>` to `<namespace>`. On upgrade the old `system-*` queues are
+  drained automatically: workloads on them are evicted and re-queued, the old queue is deleted
+  once empty, and the next sync creates the new queue and moves the namespace's `reserved`
+  LocalQueue to it (the namespace's reserved quota is unavailable for a sync cycle or two).
+- A booking whose `targetNamespace` is the user's own namespace is a normal user booking.
+- Bookings for a namespace whose name is already used by a ClusterQueue the plugin did not
+  create (for example a namespace named `unreserved`) are refused with a conflict error, and
+  the reservation sync never applies over such a queue. Reservations the sync could not apply
+  are no longer subtracted from the `unreserved` cohort.
 
 - Labels on plugin-managed Kueue ClusterQueues, LocalQueues and HardwareProfiles now use the
   `gpubooking.openshift.io/` prefix instead of `rhai-tmm.dev/` (`until`, `namespace`,
