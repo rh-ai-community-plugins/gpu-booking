@@ -123,11 +123,19 @@ func CreateUserProject(ns, userToken string) error {
 	return nil
 }
 
-// ListUserProjects returns the names of the dashboard projects (label
+// UserProject is a dashboard project visible to a user.
+type UserProject struct {
+	Name string
+	// KueueManaged is true when the project already has the
+	// kueue.openshift.io/managed label.
+	KueueManaged bool
+}
+
+// ListUserProjects returns the dashboard projects (label
 // opendatahub.io/dashboard=true) visible to the owner of userToken, listed
 // through the OpenShift projects API with that token: users only see the
 // projects they have access to.
-func ListUserProjects(userToken string) ([]string, error) {
+func ListUserProjects(userToken string) ([]UserProject, error) {
 	status, body, err := k8sRequest("GET", "/apis/project.openshift.io/v1/projects?labelSelector="+url.QueryEscape("opendatahub.io/dashboard=true"), "", nil, userToken)
 	if err != nil {
 		return nil, err
@@ -138,18 +146,41 @@ func ListUserProjects(userToken string) ([]string, error) {
 	var list struct {
 		Items []struct {
 			Metadata struct {
-				Name string `json:"name"`
+				Name   string            `json:"name"`
+				Labels map[string]string `json:"labels"`
 			} `json:"metadata"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, fmt.Errorf("parsing project list: %w", err)
 	}
-	names := make([]string, 0, len(list.Items))
+	projects := make([]UserProject, 0, len(list.Items))
 	for _, item := range list.Items {
-		names = append(names, item.Metadata.Name)
+		_, managed := item.Metadata.Labels["kueue.openshift.io/managed"]
+		projects = append(projects, UserProject{Name: item.Metadata.Name, KueueManaged: managed})
 	}
-	return names, nil
+	return projects, nil
+}
+
+// NamespaceNeedsKueueLabel reports whether namespace ns exists without the
+// kueue.openshift.io/managed label, read with the ServiceAccount token.
+func NamespaceNeedsKueueLabel(ns string) (bool, error) {
+	status, body, err := k8sRequest("GET", "/api/v1/namespaces/"+ns, "", nil, k8sToken)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case status == http.StatusNotFound:
+		return false, nil
+	case status != http.StatusOK:
+		return false, fmt.Errorf("reading namespace %s returned %d: %s", ns, status, truncateBody(body))
+	}
+	var namespace k8sNamespace
+	if err := json.Unmarshal(body, &namespace); err != nil {
+		return false, fmt.Errorf("parsing namespace: %w", err)
+	}
+	_, managed := namespace.Metadata.Labels["kueue.openshift.io/managed"]
+	return !managed, nil
 }
 
 // provisionNamespace adds the Kueue/dashboard labels and a `default`

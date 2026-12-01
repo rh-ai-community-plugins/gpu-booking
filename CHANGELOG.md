@@ -46,6 +46,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The **Reserve** and **Override** buttons in the booking grid open the booking dialog, prefilled
+  with that day and one unit of that resource, instead of booking at once for your own
+  namespace; the clicked unit is booked first (`preferredSlots` in `POST /api/bookings/bulk`).
+  The dialog always shows **Book for**, and warns before booking for a project that is not yet
+  managed by Kueue (the plugin adds the `kueue.openshift.io/managed` label when the reservation
+  starts). `GET /api/namespaces` returns `needsKueueLabel` for such projects.
+- `POST /api/bookings/bulk` now rejects dates outside the booking window (`invalid_date`), like
+  single bookings.
 - **Breaking on clusters with several GPU models.** Bookings are keyed `<model>/<resource>`
   (`nvidia-l40s/nvidia.com/gpu`) instead of the bare resource. On upgrade, the plugin rewrites
   the keys of existing bookings when a single model has that resource, so single-model clusters

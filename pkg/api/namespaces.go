@@ -20,16 +20,32 @@ const (
 // listUserProjectsFn returns the dashboard projects the requesting user can
 // see, using their own bearer token. Returns nothing without a Kubernetes
 // client (local development). Overridden in tests.
-var listUserProjectsFn = func(r *http.Request) ([]string, error) {
+var listUserProjectsFn = func(r *http.Request) ([]kube.UserProject, error) {
 	if !kube.K8sAvailable() {
 		return nil, nil
 	}
 	return kube.ListUserProjects(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 }
 
+// ownNamespaceNeedsLabelFn reports whether the user's own namespace exists
+// without the Kueue label. It is read directly because the namespace may not
+// carry the dashboard label that the project list filters on. Overridden in
+// tests.
+var ownNamespaceNeedsLabelFn = func(ns string) (bool, error) {
+	if !kube.K8sAvailable() {
+		return false, nil
+	}
+	return kube.NamespaceNeedsKueueLabel(ns)
+}
+
 type bookableNamespace struct {
 	Name    string `json:"name"`
 	Default bool   `json:"default"`
+	// NeedsKueueLabel is true for an existing project without the
+	// kueue.openshift.io/managed label when namespace provisioning is on: the
+	// plugin adds the label when a reservation for it starts, so pods created
+	// there afterwards go through Kueue.
+	NeedsKueueLabel bool `json:"needsKueueLabel,omitempty"`
 }
 
 // NamespacesHandler lists the namespaces the current user can book for: their
@@ -47,12 +63,24 @@ func NamespacesHandler(w http.ResponseWriter, r *http.Request) {
 		// Booking for oneself still works; only the project choices are missing.
 		slog.Error("listing user projects failed", "user", user.Username, "error", err)
 	}
+	needsLabel := map[string]bool{}
 	candidates := make([]string, 0, len(projects))
-	for _, ns := range projects {
-		if ns != own {
-			candidates = append(candidates, ns)
+	for _, p := range projects {
+		needsLabel[p.Name] = !p.KueueManaged
+		if p.Name != own {
+			candidates = append(candidates, p.Name)
 		}
 	}
+	if !kube.NamespaceProvisioning {
+		needsLabel = map[string]bool{}
+	} else if _, listed := needsLabel[own]; !listed {
+		need, err := ownNamespaceNeedsLabelFn(own)
+		if err != nil {
+			slog.Error("checking own namespace labels failed", "namespace", own, "error", err)
+		}
+		needsLabel[own] = need
+	}
+	namespaces[0].NeedsKueueLabel = needsLabel[own]
 
 	truncated := false
 	if !user.IsAdmin {
@@ -86,7 +114,7 @@ func NamespacesHandler(w http.ResponseWriter, r *http.Request) {
 		candidates = kept
 	}
 	for _, ns := range candidates {
-		namespaces = append(namespaces, bookableNamespace{Name: ns})
+		namespaces = append(namespaces, bookableNamespace{Name: ns, NeedsKueueLabel: needsLabel[ns]})
 	}
 
 	JsonResponse(w, map[string]any{"namespaces": namespaces, "truncated": truncated})

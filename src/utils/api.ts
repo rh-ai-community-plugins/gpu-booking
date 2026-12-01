@@ -46,21 +46,6 @@ export interface BookingsResponse {
 
 export const getBookings = () => request<BookingsResponse>('/bookings');
 
-export interface BookingRequest {
-  resource: string;
-  slotIndex: number;
-  date: string;
-  slotType: string;
-  description?: string;
-  startHour?: number;
-  endHour?: number;
-  utcOffset?: number;
-  targetNamespace?: string;
-}
-
-export const createBooking = (data: BookingRequest) =>
-  request<Booking>('/bookings', { method: 'POST', body: JSON.stringify(data) });
-
 export interface BulkBookingRequest {
   resources: Record<string, number>;
   startDate: string;
@@ -70,6 +55,8 @@ export interface BulkBookingRequest {
   endHour: number;
   utcOffset: number;
   targetNamespace?: string;
+  // resource -> unit tried first on each date (the grid cell clicked)
+  preferredSlots?: Record<string, number>;
 }
 
 export interface BulkBookingResponse {
@@ -85,6 +72,9 @@ export const createBulkBooking = (data: BulkBookingRequest) =>
 export interface BookableNamespace {
   name: string;
   default: boolean;
+  // true for an existing project not yet managed by Kueue: the plugin adds the
+  // kueue.openshift.io/managed label when a reservation for it starts
+  needsKueueLabel?: boolean;
 }
 
 export interface NamespacesResponse {

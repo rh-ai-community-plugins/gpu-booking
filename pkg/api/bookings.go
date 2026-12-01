@@ -500,6 +500,9 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		EndHour         int            `json:"endHour"`
 		UtcOffset       float64        `json:"utcOffset"`
 		TargetNamespace string         `json:"targetNamespace"`
+		// PreferredSlots maps a resource to the unit tried first on each date
+		// (the grid cell the dialog was opened from).
+		PreferredSlots map[string]int `json:"preferredSlots"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		HttpError(w, http.StatusBadRequest, "invalid_request")
@@ -534,6 +537,10 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 
 	if req.StartDate > req.EndDate {
 		HttpError(w, http.StatusBadRequest, "invalid_date_range")
+		return
+	}
+	if !IsValidBookingDate(req.StartDate, BookingWindowDays, req.UtcOffset) || !IsValidBookingDate(req.EndDate, BookingWindowDays, req.UtcOffset) {
+		HttpError(w, http.StatusBadRequest, "invalid_date")
 		return
 	}
 
@@ -688,8 +695,22 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			order := make([]int, 0, maxUnits)
+			preferred, hasPreferred := req.PreferredSlots[resource]
+			if hasPreferred && preferred >= 0 && preferred < maxUnits {
+				order = append(order, preferred)
+			}
+			for unitIdx := 0; unitIdx < maxUnits; unitIdx++ {
+				if !hasPreferred || unitIdx != preferred {
+					order = append(order, unitIdx)
+				}
+			}
+
 			booked := 0
-			for unitIdx := 0; unitIdx < maxUnits && booked < count; unitIdx++ {
+			for _, unitIdx := range order {
+				if booked >= count {
+					break
+				}
 				if info.reserved[unitIdx] {
 					continue
 				}

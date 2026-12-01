@@ -11,7 +11,6 @@ import {
   getAuthInfo,
   getConfig,
   getBookings,
-  createBooking,
   createBulkBooking,
   cancelBooking,
   bulkCancelBookings,
@@ -100,57 +99,6 @@ describe('getBookings', () => {
 
     const result = await getBookings();
     expect(result).toEqual(data);
-  });
-});
-
-describe('createBooking', () => {
-  it('POSTs to /bookings', async () => {
-    const booking = { id: 'booking-1', user: 'alice', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    const result = await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-    });
-
-    expect(result).toEqual(booking);
-    const [url, opts] = mockFetch.mock.calls[0];
-    expect(url).toBe(`${PROXY_BASE}/bookings`);
-    expect(opts.method).toBe('POST');
-    expect(JSON.parse(opts.body)).toMatchObject({ resource: 'nvidia.com/gpu' });
-  });
-
-  it('omits targetNamespace when not provided', async () => {
-    const booking = { id: 'booking-1', user: 'alice', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-    });
-
-    const [, opts] = mockFetch.mock.calls[0];
-    expect('targetNamespace' in JSON.parse(opts.body)).toBe(false);
-  });
-
-  it('sends targetNamespace for system bookings', async () => {
-    const booking = { id: 'booking-1', user: 'demo-maas', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-      targetNamespace: 'demo-maas',
-    });
-
-    const [, opts] = mockFetch.mock.calls[0];
-    expect(JSON.parse(opts.body)).toMatchObject({ targetNamespace: 'demo-maas' });
   });
 });
 

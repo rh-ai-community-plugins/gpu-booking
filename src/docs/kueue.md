@@ -32,7 +32,7 @@ Kueue auto-bookings are visually distinct in the booking grid:
 | Indicator | Meaning |
 |-----------|---------|
 | Lightning bolt label | This slot was auto-booked by Kueue (consumed) |
-| Amber **Override** button | Click to replace with your reserved booking |
+| Amber **Override** button | Opens the booking dialog to replace it with your reserved booking |
 | Namespace/owner name | Shows which project is using the resource |
 
 The owner is resolved from the namespace's `gpubooking.openshift.io/owner` label, then its `openshift.io/requester` annotation (set by OpenShift on self-provisioned projects), falling back to the namespace name.
@@ -82,7 +82,7 @@ Each sync cycle:
 ### Cancellation rules
 
 - Normal users **cannot cancel** consumed auto-bookings (returns `consumed_booking` error)
-- Users can **override** consumed bookings by clicking the Override button, which replaces the auto-booking with a reserved one
+- Users can **override** consumed bookings with the Override button, which opens the booking dialog and replaces the auto-booking with a reserved one
 - Administrators can delete any booking, including consumed ones
 - If an admin deletes a consumed booking, it will be recreated on the next sync cycle if the workload is still active
 

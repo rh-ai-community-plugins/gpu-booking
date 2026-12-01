@@ -11,12 +11,24 @@ import (
 	"sort"
 	"sync"
 	"testing"
+
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
-func withProjects(t *testing.T, projects []string, err error) {
+// withProjects fakes the user's project list; every project is Kueue-managed.
+func withProjects(t *testing.T, names []string, err error) {
+	t.Helper()
+	var projects []kube.UserProject
+	for _, n := range names {
+		projects = append(projects, kube.UserProject{Name: n, KueueManaged: true})
+	}
+	withUserProjects(t, projects, err)
+}
+
+func withUserProjects(t *testing.T, projects []kube.UserProject, err error) {
 	t.Helper()
 	orig := listUserProjectsFn
-	listUserProjectsFn = func(*http.Request) ([]string, error) { return projects, err }
+	listUserProjectsFn = func(*http.Request) ([]kube.UserProject, error) { return projects, err }
 	t.Cleanup(func() { listUserProjectsFn = orig })
 }
 
@@ -135,5 +147,54 @@ func TestNamespacesCapsAdminChecks(t *testing.T) {
 	withProjects(t, projects[:3], nil)
 	if _, truncated := getNamespacesResp(t, testUser()); truncated {
 		t.Error("truncated = true for 3 projects")
+	}
+}
+
+func TestNamespacesFlagsProjectsWithoutKueueLabel(t *testing.T) {
+	withUserProjects(t, []kube.UserProject{
+		{Name: "user-testuser", KueueManaged: false},
+		{Name: "team-a", KueueManaged: true},
+		{Name: "serving", KueueManaged: false},
+	}, nil)
+	user := testUser()
+	user.IsAdmin = true
+	got := getNamespaces(t, user)
+	want := []bookableNamespace{
+		{Name: "user-testuser", Default: true, NeedsKueueLabel: true},
+		{Name: "team-a"},
+		{Name: "serving", NeedsKueueLabel: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("namespaces = %+v, want %+v", got, want)
+	}
+}
+
+func TestNamespacesOwnNamespaceOutsideDashboardList(t *testing.T) {
+	withProjects(t, []string{"team-a"}, nil)
+	orig := ownNamespaceNeedsLabelFn
+	t.Cleanup(func() { ownNamespaceNeedsLabelFn = orig })
+	var asked string
+	ownNamespaceNeedsLabelFn = func(ns string) (bool, error) { asked = ns; return true, nil }
+
+	user := testUser()
+	user.IsAdmin = true
+	got := getNamespaces(t, user)
+	if asked != "user-testuser" || !got[0].NeedsKueueLabel {
+		t.Errorf("own namespace = %+v (checked %q), want needsKueueLabel from a direct read", got[0], asked)
+	}
+}
+
+func TestNamespacesNoLabelFlagWithoutProvisioning(t *testing.T) {
+	withUserProjects(t, []kube.UserProject{{Name: "user-testuser"}, {Name: "serving"}}, nil)
+	orig := kube.NamespaceProvisioning
+	kube.NamespaceProvisioning = false
+	t.Cleanup(func() { kube.NamespaceProvisioning = orig })
+
+	user := testUser()
+	user.IsAdmin = true
+	for _, ns := range getNamespaces(t, user) {
+		if ns.NeedsKueueLabel {
+			t.Errorf("%s: needsKueueLabel set although provisioning is off", ns.Name)
+		}
 	}
 }

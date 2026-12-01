@@ -25,9 +25,8 @@ interface BookingGridProps {
   bookings: Booking[];
   activeReservations: Record<string, string>;
   currentUser: string;
-  reservingKey: string | null;
   confirmCancelId: string | null;
-  onReserve: (resource: string, slotIndex: number, date: string, slotType: string) => void;
+  onReserve: (resource: string, slotIndex: number, date: string) => void;
   onCancel: (id: string) => void;
   onEdit: (booking: Booking) => void;
   onConfirmCancel: (id: string | null) => void;
@@ -39,7 +38,6 @@ const BookingGrid: React.FC<BookingGridProps> = ({
   bookings,
   activeReservations,
   currentUser,
-  reservingKey,
   confirmCancelId,
   onReserve,
   onCancel,
@@ -147,7 +145,6 @@ const BookingGrid: React.FC<BookingGridProps> = ({
                         past={past}
                         activeReservations={activeReservations}
                         currentUser={currentUser}
-                        reservingKey={reservingKey}
                         confirmCancelId={confirmCancelId}
                         onReserve={onReserve}
                         onCancel={onCancel}

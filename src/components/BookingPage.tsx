@@ -17,7 +17,6 @@ import { Link } from 'react-router-dom';
 import { ROUTES } from '~/app/routes';
 import { useAuth } from '../utils/AuthContext';
 import {
-  createBooking as apiCreateBooking,
   createBulkBooking,
   cancelBooking,
   bulkCancelBookings,
@@ -25,7 +24,6 @@ import {
 import {
   Booking,
   todayStr,
-  getUtcOffsetHours,
   gpuModelSummary,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
@@ -44,11 +42,11 @@ const BookingPage: React.FC = () => {
   const utcNow = useClock();
 
   const [loading, setLoading] = React.useState(true);
-  const [reservingKey, setReservingKey] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [selectedResources, setSelectedResources] = React.useState<string[]>([]);
   const [confirmCancelId, setConfirmCancelId] = React.useState<string | null>(null);
   const [showBookingModal, setShowBookingModal] = React.useState(false);
+  const [reserveInit, setReserveInit] = React.useState<{ resource: string; slotIndex: number; date: string } | null>(null);
   const [editBooking, setEditBooking] = React.useState<Booking | null>(null);
   const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number } | null>(null);
   const [showingMyBookings, setShowingMyBookings] = React.useState(false);
@@ -109,17 +107,17 @@ const BookingPage: React.FC = () => {
   const canGoBack = viewYear > earliestDate.getFullYear() || (viewYear === earliestDate.getFullYear() && viewMonth > earliestDate.getMonth());
   const canGoForward = viewYear < maxDate.getFullYear() || (viewYear === maxDate.getFullYear() && viewMonth < maxDate.getMonth());
 
-  const handleReserve = async (resource: string, slotIndex: number, date: string, slotType: string) => {
-    const key = `${resource}-${slotIndex}-${date}-${slotType}`;
-    setReservingKey(key);
-    setError(null);
-    try {
-      await apiCreateBooking({ resource, slotIndex, date, slotType, startHour: 0, endHour: 24, utcOffset: getUtcOffsetHours(date) });
-      await fetchBookings();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to reserve');
-    }
-    setReservingKey(null);
+  // Reserve (and Override) open the booking dialog prefilled with that day and
+  // one unit of that resource, so the project, hours and count can be chosen.
+  const handleReserve = (resource: string, slotIndex: number, date: string) => {
+    setReserveInit({ resource, slotIndex, date });
+    setShowBookingModal(true);
+  };
+
+  const closeBookingModal = () => {
+    setShowBookingModal(false);
+    setEditBooking(null);
+    setReserveInit(null);
   };
 
   const handleCancel = async (id: string) => {
@@ -146,9 +144,11 @@ const BookingPage: React.FC = () => {
     if (editBooking) {
       await cancelBooking(editBooking.id);
     }
-    await createBulkBooking({ resources, startDate, endDate, description, startHour, endHour, utcOffset, targetNamespace });
-    setShowBookingModal(false);
-    setEditBooking(null);
+    // Book the clicked unit first (e.g. the consumed slot being overridden).
+    const preferredSlots =
+      reserveInit && resources[reserveInit.resource] ? { [reserveInit.resource]: reserveInit.slotIndex } : undefined;
+    await createBulkBooking({ resources, startDate, endDate, description, startHour, endHour, utcOffset, targetNamespace, preferredSlots });
+    closeBookingModal();
     await fetchBookings();
   };
 
@@ -383,7 +383,6 @@ const BookingPage: React.FC = () => {
                 bookings={bookings}
                 activeReservations={activeReservations}
                 currentUser={currentUser}
-                reservingKey={reservingKey}
                 confirmCancelId={confirmCancelId}
                 onReserve={handleReserve}
                 onCancel={handleCancel}
@@ -431,15 +430,16 @@ const BookingPage: React.FC = () => {
         )}
 
         {/* Booking modal */}
-        {(showBookingModal && (selectedDates.length > 0 || editBooking)) && (
+        {(showBookingModal && (selectedDates.length > 0 || editBooking || reserveInit)) && (
           <BookingModal
             isOpen={showBookingModal}
-            startDate={editBooking?.date || [...selectedDates].sort()[0]}
-            endDate={editBooking?.date || [...selectedDates].sort()[selectedDates.length - 1]}
+            startDate={editBooking?.date || reserveInit?.date || [...selectedDates].sort()[0]}
+            endDate={editBooking?.date || reserveInit?.date || [...selectedDates].sort()[selectedDates.length - 1]}
             bookings={bookings}
             editBooking={editBooking || undefined}
+            initialResources={reserveInit ? { [reserveInit.resource]: 1 } : undefined}
             gpuResources={gpuResources}
-            onClose={() => { setShowBookingModal(false); setEditBooking(null); }}
+            onClose={closeBookingModal}
             onSubmit={handleBulkBooking}
           />
         )}

@@ -51,7 +51,7 @@ When a conflict exists between a reserved (user) booking and a consumed (Kueue) 
 
 ### Visual indicators
 
-- **Reserve** button -- the slot is available, click to book
+- **Reserve** button -- the slot is available, click to open the booking dialog for it
 - **Your username** -- you have booked this slot (hover for Edit/Cancel options)
 - **Another username** -- someone else has booked this slot
 - **Lightning bolt + Override** -- consumed auto-booking, can be overridden

@@ -16,7 +16,7 @@ Yes. Weekend dates are shown with a lighter background in the calendar but are f
 
 ### Can I book specific hours instead of a full day?
 
-Yes. Open the booking modal (right-click a date and select **Book GPU**) and adjust the start and end hours. Hours are shown in your local timezone; they are converted to UTC for storage. The default is full day.
+Yes. Open the booking dialog (click **Reserve** in the grid, or right-click a date and select **Book GPU**) and adjust the start and end hours. Hours are shown in your local timezone; they are converted to UTC for storage. The default is full day.
 
 ### Can I book multiple resource types at once?
 
@@ -80,7 +80,7 @@ The lightning bolt indicates a consumed auto-booking -- a slot that was automati
 
 ### Can I override a consumed booking?
 
-Yes. Click the amber **Override** button to replace the consumed booking with your reserved booking. Your reservation will take priority and the Kueue workload may be preempted.
+Yes. Click the amber **Override** button: the booking dialog opens for that day and resource, and confirming it replaces the consumed booking with your reserved booking. Your reservation will take priority and the Kueue workload may be preempted.
 
 ### Will overriding a consumed booking stop someone's job?
 

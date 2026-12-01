@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -350,14 +351,15 @@ func TestListUserProjects_UsesUserToken(t *testing.T) {
 		status int
 		body   string
 	}{
-		"GET /apis/project.openshift.io/v1/projects": {200, `{"items":[{"metadata":{"name":"team-a"}},{"metadata":{"name":"team-b"}}]}`},
+		"GET /apis/project.openshift.io/v1/projects": {200, `{"items":[{"metadata":{"name":"team-a","labels":{"kueue.openshift.io/managed":"true"}}},{"metadata":{"name":"team-b"}}]}`},
 	})
 	got, err := ListUserProjects("user-token")
 	if err != nil {
 		t.Fatalf("ListUserProjects: %v", err)
 	}
-	if len(got) != 2 || got[0] != "team-a" || got[1] != "team-b" {
-		t.Errorf("projects = %v, want [team-a team-b]", got)
+	want := []UserProject{{Name: "team-a", KueueManaged: true}, {Name: "team-b"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("projects = %+v, want %+v", got, want)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -379,5 +381,22 @@ func TestListUserProjects_Error(t *testing.T) {
 	})
 	if _, err := ListUserProjects("user-token"); err == nil {
 		t.Error("expected an error on 403")
+	}
+}
+
+func TestNamespaceNeedsKueueLabel(t *testing.T) {
+	fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /api/v1/namespaces/plain":   {200, `{"metadata":{"name":"plain","labels":{"opendatahub.io/dashboard":"true"}}}`},
+		"GET /api/v1/namespaces/managed": {200, `{"metadata":{"name":"managed","labels":{"kueue.openshift.io/managed":"true"}}}`},
+		"GET /api/v1/namespaces/missing": {404, `{}`},
+	})
+	for ns, want := range map[string]bool{"plain": true, "managed": false, "missing": false} {
+		got, err := NamespaceNeedsKueueLabel(ns)
+		if err != nil || got != want {
+			t.Errorf("%s: got %v, %v; want %v", ns, got, err, want)
+		}
 	}
 }

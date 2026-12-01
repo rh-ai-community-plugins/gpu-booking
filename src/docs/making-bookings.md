@@ -6,11 +6,11 @@
 
 You can book GPU resources directly from the calendar. You can book multiple resources across multiple days.
 
-To book GPU resources, right-click a date in the calendar and select **Book GPU** from the context menu.
+To book GPU resources, click **Reserve** on a free slot in the booking grid. The booking dialog opens with that day and one unit of that resource already filled in: pick the project, hours or more units if needed, then confirm.
+
+To book several days at once, select them in the calendar, then right-click and choose **Book GPU**.
 
 ![images/make-booking.png](images/make-booking.png)
-
-This opens the booking dialog.
 
 <div class="alert alert-info">
   <strong>Tip</strong>
@@ -25,6 +25,7 @@ This opens the booking dialog.
 |-------|-------------|
 | **Date Range** | Start and end dates for the booking. Pre-filled from your calendar selection, can be overridden. |
 | **Hours** | Start and end hours in your local timezone. Defaults to full day (00:00 to 00:00 +1d). The UTC equivalent is shown below when not a full day. |
+| **Book for** | The namespace the GPUs are reserved for: your own namespace (default) or a project you administer. |
 | **Resources** | +/- selectors for each GPU/MIG resource type. Shows available units and GPU equivalent weight per type. |
 | **Description** | Free text field (max 160 characters) for noting the purpose of the booking (e.g., model training, inference testing). |
 
@@ -50,8 +51,8 @@ By default a booking reserves GPUs for **your own namespace** (`user-<username>`
 
 ### Choosing the project
 
-1. Open the booking dialog (right-click a date and select **Book GPU**)
-2. In **Book for**, pick the project. Your own namespace is selected by default; the selector only appears when you administer at least one other project
+1. Open the booking dialog (click **Reserve** in the grid, or right-click a date and select **Book GPU**)
+2. In **Book for**, pick the project. Your own namespace is selected by default
 3. Choose the date range, hours, and resources as usual
 4. Click **Book N resources for &lt;project&gt;**
 
@@ -73,6 +74,11 @@ A booking for a project other than your own namespace is recorded as a **system 
 ### Quota and expiry
 
 Project bookings behave identically to your own reservations for cluster capacity: when active, the project gets a ClusterQueue named after it, a `reserved` LocalQueue and `reserved-*` hardware profiles, and the shared Cohort quota is reduced. All active bookings for the same project (yours, your colleagues', and bookings for your own namespace made by a project admin) add up in that one queue. When the bookings expire, the reservation is drained and removed like any other.
+
+<div class="alert alert-warning">
+  <strong>Projects not yet in Kueue</strong>
+  <p>When a reservation for a project starts, the plugin adds the <code>kueue.openshift.io/managed</code> label and a <code>default</code> LocalQueue to it if they are missing (unless your administrator turned namespace provisioning off). Pods created in that project afterwards wait in a Kueue queue and can be preempted when they run beyond a reservation; pods already running are not affected. The dialog warns you before you book for such a project, including your own namespace.</p>
+</div>
 
 ---
 
@@ -148,10 +154,10 @@ When Kueue auto-creates bookings based on active GPU workloads, those slots show
 
 ![images/kueue-override.png](images/kueue-override.png)
 
-Clicking **Override** will:
+Clicking **Override** opens the booking dialog for that day and resource. Confirming it will:
 
 1. Remove the Kueue auto-booking
-2. Create a reserved booking in its place under your username
+2. Create a reserved booking in its place for the chosen namespace
 3. The Kueue workload may be preempted to free up the resource for you (this happens once you use the resource you booked)
 
 Reserved bookings always take priority over consumed bookings. This is useful when you need guaranteed access to a resource that is currently in use by an unreserved workload.

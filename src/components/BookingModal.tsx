@@ -34,6 +34,8 @@ interface BookingModalProps {
   endDate: string;
   bookings: Booking[];
   editBooking?: Booking;
+  // Resources preselected when the dialog opens from a Reserve button
+  initialResources?: Record<string, number>;
   gpuResources: GPUResource[];
   onClose: () => void;
   onSubmit: (
@@ -54,12 +56,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
   endDate,
   bookings,
   editBooking,
+  initialResources,
   gpuResources,
   onClose,
   onSubmit,
 }) => {
   const [resources, setResources] = React.useState<Record<string, number>>(
-    editBooking ? { [editBooking.resource]: 1 } : {},
+    editBooking ? { [editBooking.resource]: 1 } : initialResources ?? {},
   );
   const [start, setStart] = React.useState(editBooking?.date || startDate);
   const [end, setEnd] = React.useState(editBooking?.date || endDate);
@@ -102,6 +105,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
   }, [isOpen, editBooking]);
 
   const defaultNamespace = namespaces.find((n) => n.default)?.name;
+  const selectedNamespace = namespaces.find((n) => n.name === targetNamespace);
   // Only a namespace other than the user's own is sent (system booking).
   const selectedTarget =
     targetNamespace && targetNamespace !== defaultNamespace ? targetNamespace : undefined;
@@ -242,18 +246,20 @@ const BookingModal: React.FC<BookingModalProps> = ({
             )}
           </FormGroup>
 
-          {!editBooking && (nsStatus !== 'loaded' || namespaces.length > 1 || nsTruncated) && (
+          {!editBooking && (
             <FormGroup label="Book for" fieldId="book-for">
               {nsStatus === 'loading' && (
                 <FormSelect id="book-for" value="" isDisabled aria-label="Book for" style={{ maxWidth: '320px' }}>
                   <FormSelectOption value="" label="Loading your projects…" />
                 </FormSelect>
               )}
-              {nsStatus === 'loaded' && namespaces.length > 1 && (
+              {nsStatus === 'loaded' && (
                 <FormSelect
                   id="book-for"
                   value={targetNamespace}
                   onChange={(_e, val) => setTargetNamespace(val)}
+                  isDisabled={namespaces.length < 2}
+                  aria-describedby={selectedNamespace?.needsKueueLabel ? 'book-for-kueue-warning' : undefined}
                   aria-label="Book for"
                   style={{ maxWidth: '320px' }}
                 >
@@ -265,6 +271,17 @@ const BookingModal: React.FC<BookingModalProps> = ({
                     />
                   ))}
                 </FormSelect>
+              )}
+              {nsStatus === 'loaded' && selectedNamespace?.needsKueueLabel && (
+                <FormHelperText>
+                  <HelperText isLiveRegion>
+                    <HelperTextItem variant="warning" id="book-for-kueue-warning">
+                      <strong>{selectedNamespace.name}</strong> is not managed by Kueue yet. When this reservation
+                      starts, the plugin adds it to Kueue: pods created in it afterwards wait in a Kueue queue and
+                      can be preempted when they run beyond a reservation. Pods already running are not affected.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
               )}
               {nsStatus === 'error' && (
                 <FormHelperText>

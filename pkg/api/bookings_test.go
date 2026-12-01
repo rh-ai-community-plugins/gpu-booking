@@ -920,3 +920,49 @@ func TestBulkBookingHalfHourOffset(t *testing.T) {
 		t.Errorf("UtcOffset = %v, want 5.75", resp.Bookings[0].UtcOffset)
 	}
 }
+
+func TestBulkBookingHandlerPreferredSlotOverridesConsumed(t *testing.T) {
+	setupTestDB(t)
+	db := database.DB()
+
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	// Unit 0 is free, unit 2 is consumed: Override on unit 2 must replace it.
+	db.Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"consumed-2", "kueue-user", "", "nvidia.com/gpu", 2, date, "full", "now", database.SourceConsumed, "", 0, 24, 0, database.BookingTypeUser,
+	)
+
+	body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24,"preferredSlots":{"nvidia.com/gpu":2}}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Bookings []database.Booking `json:"bookings"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Bookings) != 1 || resp.Bookings[0].SlotIndex != 2 {
+		t.Fatalf("bookings = %+v, want one booking on unit 2", resp.Bookings)
+	}
+	var n int
+	db.QueryRow("SELECT COUNT(*) FROM bookings WHERE id = 'consumed-2'").Scan(&n)
+	if n != 0 {
+		t.Error("consumed booking on unit 2 was not replaced")
+	}
+}
+
+func TestBulkBookingHandlerRejectsDatesOutsideWindow(t *testing.T) {
+	setupTestDB(t)
+	for _, date := range []string{
+		time.Now().AddDate(0, 0, -3).Format("2006-01-02"),
+		time.Now().AddDate(0, 0, BookingWindowDays+3).Format("2006-01-02"),
+	} {
+		body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `"}`
+		w := httptest.NewRecorder()
+		BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("date %s: status = %d, want 400; body = %s", date, w.Code, w.Body.String())
+		}
+	}
+}

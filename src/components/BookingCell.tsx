@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button, Label } from '@patternfly/react-core';
 import { Td } from '@patternfly/react-table';
-import { Booking, SLOT_TYPE, formatHour, isSystemBooking } from '../utils/constants';
+import { Booking, formatHour, isSystemBooking } from '../utils/constants';
 
 interface BookingCellProps {
   booking: Booking | undefined;
@@ -11,9 +11,8 @@ interface BookingCellProps {
   past: boolean;
   activeReservations: Record<string, string>;
   currentUser: string;
-  reservingKey: string | null;
   confirmCancelId: string | null;
-  onReserve: (resource: string, slotIndex: number, date: string, slotType: string) => void;
+  onReserve: (resource: string, slotIndex: number, date: string) => void;
   onCancel: (id: string) => void;
   onEdit: (booking: Booking) => void;
   onConfirmCancel: (id: string | null) => void;
@@ -27,16 +26,12 @@ const BookingCell: React.FC<BookingCellProps> = ({
   past,
   activeReservations,
   currentUser,
-  reservingKey,
   confirmCancelId,
   onReserve,
   onCancel,
   onEdit,
   onConfirmCancel,
 }) => {
-  const cellKey = `${resourceType}-${unitIdx}-${date}-${SLOT_TYPE}`;
-  const isReserving = reservingKey === cellKey;
-
   if (!booking) {
     if (past) {
       return (
@@ -50,10 +45,9 @@ const BookingCell: React.FC<BookingCellProps> = ({
         <Button
           variant="primary"
           size="sm"
-          onClick={() => onReserve(resourceType, unitIdx, date, SLOT_TYPE)}
-          isDisabled={isReserving}
+          onClick={() => onReserve(resourceType, unitIdx, date)}
         >
-          {isReserving ? '...' : 'Reserve'}
+          Reserve
         </Button>
       </Td>
     );
@@ -88,11 +82,10 @@ const BookingCell: React.FC<BookingCellProps> = ({
           <Button
             variant="warning"
             size="sm"
-            onClick={() => onReserve(resourceType, unitIdx, date, SLOT_TYPE)}
-            isDisabled={isReserving}
+            onClick={() => onReserve(resourceType, unitIdx, date)}
             style={{ marginTop: '4px' }}
           >
-            {isReserving ? '...' : 'Override'}
+            Override
           </Button>
         </div>
       );
