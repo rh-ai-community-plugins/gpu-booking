@@ -2,7 +2,7 @@
 name: gpu-booking                           # [PLUGIN-SPECIFIC] unique plugin identifier (kebab-case)
 displayName: GPU Booking                    # [PLUGIN-SPECIFIC] human-readable name
 description: GPU resource reservation with Kueue integration, embedded in the RHOAI Dashboard
-version: 0.1.0
+version: 0.2.0
 
 # --- Maintainer (required) ---
 maintainer:                          # [PLUGIN-SPECIFIC]
@@ -19,11 +19,11 @@ deployment_model: cluster-shared     # per-project | cluster-shared | both
 
 image:                               # [PLUGIN-SPECIFIC]
   repository: quay.io/rh-ai-community-plugins/gpu-booking
-  tag: "0.1.0"
+  tag: "0.2.0"
 
 bff_image:                           # [PLUGIN-SPECIFIC] (optional — only if using BFF pattern)
   repository: quay.io/rh-ai-community-plugins/gpu-booking-bff
-  tag: "0.1.0"
+  tag: "0.2.0"
 
 # --- Installation (required) ---
 install:

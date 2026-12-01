@@ -29,7 +29,7 @@ Install directly from the OCI registry — no need to clone the repo:
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace cp-gpu-booking \
   --create-namespace
 ```
@@ -57,7 +57,7 @@ Pass `--set` flags to customize the installation:
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace cp-gpu-booking \
   --create-namespace \
   --set persistence.size=5Gi
@@ -67,7 +67,7 @@ To deploy the frontend only (no backend):
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace cp-gpu-booking \
   --create-namespace \
   --set bff.enabled=false

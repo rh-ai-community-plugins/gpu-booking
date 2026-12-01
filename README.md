@@ -32,11 +32,23 @@ make image          # build both container images (podman/docker)
 
 See `make help` for all targets.
 
+## Release
+
+CI ([.github/workflows/ci.yaml](.github/workflows/ci.yaml)) validates every pull request, pushes
+`latest` images to Quay on each merge to `main`, and publishes versioned images plus the Helm chart
+on a `vX.Y.Z` tag. To cut a release:
+
+```bash
+npm version X.Y.Z --no-git-tag-version && node scripts/sync-chart-version.js
+# update CHANGELOG.md, merge, then tag the merge commit:
+git tag vX.Y.Z && git push origin vX.Y.Z
+```
+
 ## Deploy
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 --namespace cp-gpu-booking --create-namespace
+  --version 0.2.0 --namespace cp-gpu-booking --create-namespace
 ```
 
 Then register the plugin with the RHOAI Dashboard via `MODULE_FEDERATION_CONFIG` and grant users access — full steps in [docs/deployment/OPENSHIFT_DEPLOY.md](docs/deployment/OPENSHIFT_DEPLOY.md).
