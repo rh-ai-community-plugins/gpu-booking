@@ -22,6 +22,7 @@ import {
   getPreemptedWorkloads,
   getHealth,
   getNamespaces,
+  adminTriggerDiscovery,
 } from './api';
 
 function jsonResponse(data: unknown, status = 200) {
@@ -279,6 +280,41 @@ describe('adminToggleReservationSync', () => {
     const [url, opts] = mockFetch.mock.calls[0];
     expect(url).toBe(`${PROXY_BASE}/admin/reservations`);
     expect(JSON.parse(opts.body)).toEqual({ enabled: true });
+  });
+});
+
+describe('adminTriggerDiscovery', () => {
+  it('POSTs to /admin/discover and returns per-model resources and flavors', async () => {
+    const data = {
+      status: 'discovered',
+      resources: [
+        { name: 'NVIDIA L4 Full GPU', type: 'nvidia-l4/nvidia.com/gpu', resource: 'nvidia.com/gpu', flavor: 'nvidia-l4', count: 6, share: 1 / 6, gpuEquivalent: 1 },
+      ],
+      totalCpu: 48,
+      totalMemory: 192,
+      flavorName: '',
+      flavors: [{ name: 'nvidia-l4', product: 'NVIDIA-L4', exists: false, cpu: 48, memory: 192 }],
+    };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await adminTriggerDiscovery();
+    expect(result.resources[0].flavor).toBe('nvidia-l4');
+    expect(result.flavors[0].exists).toBe(false);
+    const [url, opts] = mockFetch.mock.calls[0];
+    expect(url).toBe(`${PROXY_BASE}/admin/discover`);
+    expect(opts.method).toBe('POST');
+  });
+
+  it('surfaces the refusal when discovery is disabled', async () => {
+    mockFetch.mockReturnValue(
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        json: () => Promise.resolve({ error: 'GPU discovery is disabled (gpuDiscovery.enabled=false): the static GPU config is in use' }),
+      }),
+    );
+    await expect(adminTriggerDiscovery()).rejects.toThrow('GPU discovery is disabled');
   });
 });
 

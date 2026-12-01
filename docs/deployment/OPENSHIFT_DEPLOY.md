@@ -219,12 +219,15 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `kueue.syncEnabled` | `true` | Sync Kueue usage into the booking grid |
 | `kueue.syncIntervalSeconds` | `30` | Kueue sync interval (seconds) |
 | `kueue.bookingDays` | `7` | Days of Kueue workload history to sync |
-| `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`) |
+| `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`; the admin page's Discover button is then refused) |
 | `gpuDiscovery.intervalSeconds` | `600` | Discovery re-scan interval (seconds) |
 | `kueue.manageBaseline` | `true` | Create the GPU ResourceFlavor and `unreserved` ClusterQueue when missing |
 | `userNamespaces.template` | `user-{username}` | User booking namespace name; `{username}` is the sanitized OpenShift username |
 | `userNamespaces.provision` | `true` | Create missing user namespaces (as the user) and add Kueue labels + `default` LocalQueue |
 | `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
-| `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off |
+| `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off, for resources without their own `flavor` |
+| `gpuConfig.resources[].type` | `<flavor>/<resource>` | Booking key. Keep the `type` of an existing install (e.g. `nvidia.com/gpu`) so its bookings stay valid; omit it for new resources. Keys must be unique |
+| `gpuConfig.resources[].resource` | the resource's `type` | Kubernetes resource, e.g. `nvidia.com/gpu` |
+| `gpuConfig.resources[].flavor` | `gpuConfig.flavorName` | ResourceFlavor of this GPU model (one per model). `share` is per flavor; `totalCpu`/`totalMemory` are split evenly between flavors |
 
 For the complete list, see [`chart/values.yaml`](../../chart/values.yaml).

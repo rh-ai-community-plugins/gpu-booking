@@ -81,15 +81,61 @@ spec:
       effect: NoSchedule
 ```
 
-The plugin uses one flavor on every quota line it creates. With GPU discovery (the default) it
-picks the flavor whose `nodeLabels` match the GPU nodes, else the first flavor without node labels
-other than `default-flavor`, else `h200`. With a static GPU config it uses
-`gpuConfig.flavorName` from the chart values (default `h200`). A plain
-`default-flavor` (no node labels) is typically reserved for CPU-only queues.
+Kueue tells GPU models apart only through flavors (every NVIDIA model advertises the same
+`nvidia.com/gpu`), so the plugin uses **one flavor per GPU model**:
+
+Discovery groups the GPU nodes by `nvidia.com/gpu.product` and books each model separately,
+under the key `<model>/<resource>` (`nvidia-l40s/nvidia.com/gpu`,
+`nvidia-a100/nvidia.com/mig-1g.10gb`, the model being the sanitized product). Nodes without a
+product label join the model when there is only one, and are left out (with a warning) when
+there are several; a cluster where no node has the label is keyed `gpu/<resource>`. While a
+model's nodes advertise no GPU or lose their product label for a while (driver rollout, GPU
+feature discovery restart), the backend keeps the model's last known keys with 0 units; it
+forgets a model once all its nodes are gone, and takes a new layout (e.g. MIG reconfiguration)
+as soon as the nodes advertise it. This memory does not survive a backend restart.
+
+Bookings whose key matches no current GPU resource (a model missing for now, or a booking made
+before the cluster had several models) are **held**: their namespace's existing queue is left
+as it is (not drained, not updated, not subtracted from the cohort) and ends when its `until`
+label passes. With discovery on, the reservation sync waits for the first discovery, and
+booking keys are never migrated from a discovery where some GPU nodes' model is unknown while
+others' is known. GPU feature discovery can label one model with several products (`-SHARED`
+with renamed time-slicing replicas, `-MIG-<profile>` with `mig.strategy=single`): each counts
+as a separate model.
+
+- **One model** (the usual case): one flavor on every quota line. It picks the flavor whose
+  `nodeLabels` match the GPU nodes, else the first flavor without node labels other than
+  `default-flavor`, else `gpuConfig.flavorName` (default `h200`), created on
+  `nvidia.com/gpu.present: "true"`.
+- **Several models:** each model gets an existing flavor whose `nodeLabels` select all of that
+  model's nodes and no other GPU node (one on `nvidia.com/gpu.product` is preferred; a flavor
+  without node labels never qualifies), else a flavor named after the model (`nvidia-l40s`,
+  suffixed `-2` when the name is taken) that the plugin creates with
+  `nodeLabels: {nvidia.com/gpu.product: <product>}` and that model's taints as tolerations.
+  A booking reserves quota on its model's flavor only, and CPU/memory come from that model's
+  nodes.
+
+The plugin's Kueue objects only reference flavors that exist. With `kueue.manageBaseline=false`,
+create the missing flavors yourself (the backend logs their names and node labels); until then,
+bookings of that model reserve nothing. A plain `default-flavor` (no node labels) is typically
+reserved for CPU-only queues.
+
+**Upgrading (breaking on clusters with several GPU models):** earlier releases keyed bookings
+by the bare resource (`nvidia.com/gpu`). On the first sync the plugin rewrites those keys to
+`<model>/<resource>` when a single model has that resource (also `gpu/<resource>` keys once GPU
+feature discovery labels a single model), so single-model clusters upgrade cleanly. With several
+models, a bare key cannot be mapped to one: those bookings are held (logged once), their
+namespaces keep their existing queue until it expires, then reserve nothing; users must rebook
+on a model.
 
 ### ClusterQueues
 
-**`unreserved`** — the shared pool. Zero quota on every flavor; borrows from the cohort:
+**`unreserved`** — the shared pool. Zero quota on every flavor; borrows from the cohort. It
+must list every GPU flavor and resource, or workloads cannot borrow them. The plugin creates it
+with the `gpubooking.openshift.io/managed: baseline` label; the `resourceGroups` of a labeled
+queue belong to the plugin, which keeps them listing every existing flavor. Remove the label to
+hand the queue back to the admin: the plugin never modifies an unlabeled `unreserved` queue and
+logs what it lacks instead:
 
 ```yaml
 apiVersion: kueue.x-k8s.io/v1beta1
@@ -217,7 +263,7 @@ spec:
     reclaimWithinCohort: Any              # evicts borrowers to reclaim quota
     withinClusterQueue: Never
   flavorFungibility:
-    whenCanBorrow: Borrow
+    whenCanBorrow: Borrow          # TryNextFlavor when it lists several booked models
     whenCanPreempt: TryNextFlavor
   queueingStrategy: BestEffortFIFO
   resourceGroups:
@@ -235,14 +281,31 @@ spec:
 
 CPU/memory follow the GPU config's *share* model: each resource type has a `gpuEquivalent`
 share (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), and the quota is `share × totalCPU/memory`,
-with floors of 2 CPU / 8Gi. The user's namespace is created at their first booking when
+with floors of 2 CPU / 8Gi.
+
+**Several GPU models:** the queue still has one resource group, with one `flavors[]` entry per
+model **the namespace booked** (and whose flavor exists); each entry lists every covered
+resource, at the reserved amount (CPU/memory: that model's share of its own nodes). A workload
+on the `reserved` queue therefore only runs on a booked model. The workload asks for
+`nvidia.com/gpu`, not a model: when a namespace booked two models, Kueue picks between them
+(`whenCanBorrow: TryNextFlavor`: a model that fits in the reservation is preferred to one that
+fits only by borrowing, and the first model wins ties) unless the workload sets a node selector
+on `nvidia.com/gpu.product`.
+
+The user's namespace is created at their first booking when
 `userNamespaces.provision=true` and they may create projects (see [CONFIGURE.md](CONFIGURE.md)).
 
 **2. LocalQueue `reserved`** in `user-alice`, pointing at `user-alice`.
 
-**3. HardwareProfile `reserved-gpu`** (one per reserved resource type) in `user-alice`, with
+**3. HardwareProfile `reserved-gpu`** (one per reserved resource type; with several GPU models,
+one per booked model, e.g. `reserved-nvidia-l40s-gpu`) in `user-alice`, with
 `scheduling.kueue.localQueueName: reserved` — this is the profile users pick in the workbench
-launcher to land on their protected quota.
+launcher to land on their protected quota. Its CPU/memory caps are the namespace's quota on
+that model's flavor. Profiles no longer applied (a model no longer booked, or `reserved-gpu`
+after the cluster gains a second model) are deleted at the next sync. When the cluster gains a
+second model, the profiles are renamed after their flavor (`reserved-nvidia-l40s-gpu`):
+workbenches that reference `reserved-gpu` must be switched to the new profile. Picking a model's profile
+does not pin the model: see the note on several GPU models above.
 
 **Bookings for another project** (system bookings, made by an admin of that project or a
 cluster admin, e.g. for a team or shared model-serving project) follow the same pattern in that
@@ -319,7 +382,8 @@ ClusterQueue itself.
 
 On clusters where Kueue quota (rather than live node discovery) is the source of truth, set
 `gpuDiscovery.enabled=false` and provide the resource list and flavor name in the chart's
-`gpuConfig` value (`resources`, `totalCpu`, `totalMemory`, `flavorName`).
+`gpuConfig` value (`resources`, `totalCpu`, `totalMemory`, `flavorName`). For several GPU
+models, give each resource its `resource` and `flavor` (see [CONFIGURE.md](CONFIGURE.md)).
 
 ---
 

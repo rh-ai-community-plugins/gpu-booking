@@ -26,6 +26,7 @@ import {
   Booking,
   todayStr,
   getUtcOffsetHours,
+  gpuModelSummary,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
 import ResourceSelector from './ResourceSelector';
@@ -235,8 +236,7 @@ const BookingPage: React.FC = () => {
               </Title>
               <div style={{ color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '8px' }}>
                 Reserve GPU resources
-                {gpuResources.length > 0 && ` — ${gpuResources[0].name.replace(/ Full GPU$/, '')}`}
-                {gpuResources.length > 1 && ' with MIG partitioning'}
+                {gpuModelSummary(gpuResources) && ` — ${gpuModelSummary(gpuResources)}`}
               </div>
               <div style={{ fontFamily: 'monospace', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, fontSize: '13px', marginTop: '4px' }}>
                 {utcNow}

@@ -332,6 +332,13 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A discovered config is not persisted and rewrites booking keys: on an
+	// install using the static GPU config, it would orphan them at restart.
+	if !kube.DiscoveryEnabled {
+		HttpError(w, http.StatusConflict, "GPU discovery is disabled (gpuDiscovery.enabled=false): the static GPU config is in use")
+		return
+	}
+
 	slog.Info("AUDIT: admin GPU discovery triggered", "user", user.Username, "remote_addr", r.RemoteAddr)
 
 	result, err := kube.RunDiscovery()
@@ -345,14 +352,9 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	database.SetGPUConfig(&database.GPUConfig{
-		Resources:   result.Resources,
-		TotalCPU:    result.TotalCPU,
-		TotalMemory: result.TotalMemory,
-		FlavorName:  result.FlavorName,
-	})
+	kube.ApplyDiscoveryResult(result)
 
-	slog.Info("admin GPU discovery applied", "resources", len(result.Resources), "totalCPU", result.TotalCPU, "totalMemory", result.TotalMemory, "flavorName", result.FlavorName)
+	slog.Info("admin GPU discovery applied", "resources", len(result.Resources), "totalCPU", result.TotalCPU, "totalMemory", result.TotalMemory, "flavorName", result.FlavorName, "flavors", len(result.Flavors))
 
 	JsonResponse(w, map[string]any{
 		"status":      "discovered",
@@ -360,5 +362,6 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		"totalCpu":    result.TotalCPU,
 		"totalMemory": result.TotalMemory,
 		"flavorName":  result.FlavorName,
+		"flavors":     result.Flavors,
 	})
 }

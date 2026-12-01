@@ -82,6 +82,10 @@ spec:
 
 With GPU discovery (the default), the app uses the flavor whose node labels match the GPU nodes. With a static GPU configuration it uses the configured `flavorName` (default **`h200`**).
 
+**Several GPU models.** Every NVIDIA model advertises the same `nvidia.com/gpu`, so Kueue tells them apart only by flavor. When the GPU nodes have several `nvidia.com/gpu.product` values, each model gets its own flavor: an existing one whose node labels select exactly that model's nodes, otherwise one named after the product (e.g. `nvidia-l40s`) that the plugin creates on `nvidia.com/gpu.product`. Each model is booked separately (key `<model>/<resource>`, e.g. `nvidia-l40s/nvidia.com/gpu`), and a booking reserves quota on its model's flavor only: a namespace's reservation queue lists only the models it booked, so its workloads run on those. Workloads request `nvidia.com/gpu`, not a model: when a namespace booked two models, Kueue picks between them unless the workload sets a `nvidia.com/gpu.product` node selector. GPU feature discovery's product variants (`-SHARED`, `-MIG-…`) count as separate models. The `unreserved` ClusterQueue must list every flavor too: the plugin keeps the one it created (label `gpubooking.openshift.io/managed: baseline`) in sync and only logs what an unlabeled one lacks.
+
+**Upgrading a cluster with several GPU models:** bookings made before the upgrade cannot be mapped to a model. Their namespaces keep their existing queue until it expires; after that they reserve nothing and users must rebook. Single-model clusters upgrade without action: existing bookings move to the model's key. More generally, bookings whose key matches no current GPU resource are held (their queue is left as it is until it expires), never drained, and the reservation sync waits for the first GPU discovery.
+
 ## Static (GitOps) vs dynamic provisioning
 
 - **Dynamic (default):** the plugin creates and deletes all reservation objects itself. Simplest to operate.

@@ -11,6 +11,7 @@ import {
   isPastDate,
   buildGpuEquivalentMap,
   totalGpuEquivalents,
+  gpuModelSummary,
   getResourceColor,
   isSystemBooking,
   FALLBACK_GPU_RESOURCES,
@@ -146,6 +147,30 @@ describe('buildGpuEquivalentMap', () => {
   it('returns empty map for empty input', () => {
     const map = buildGpuEquivalentMap([]);
     expect(Object.keys(map)).toHaveLength(0);
+  });
+});
+
+describe('gpuModelSummary', () => {
+  const gpu = (name: string, type: string, resource?: string) => ({ name, type, resource, count: 1, share: 1, gpuEquivalent: 1 });
+
+  it('names the single model and MIG partitioning', () => {
+    expect(gpuModelSummary([gpu('NVIDIA H200 Full GPU', 'nvidia.com/gpu'), gpu('MIG 1g.18gb', 'nvidia.com/mig-1g.18gb')])).toBe(
+      'NVIDIA H200 with MIG partitioning',
+    );
+  });
+
+  it('lists every model on a mixed cluster', () => {
+    expect(
+      gpuModelSummary([
+        gpu('NVIDIA L4 Full GPU', 'nvidia-l4/nvidia.com/gpu', 'nvidia.com/gpu'),
+        gpu('NVIDIA L40S Full GPU', 'nvidia-l40s/nvidia.com/gpu', 'nvidia.com/gpu'),
+        gpu('Tesla T4 Full GPU', 'tesla-t4/nvidia.com/gpu', 'nvidia.com/gpu'),
+      ]),
+    ).toBe('NVIDIA L4, NVIDIA L40S, Tesla T4');
+  });
+
+  it('is empty without resources', () => {
+    expect(gpuModelSummary([])).toBe('');
   });
 });
 

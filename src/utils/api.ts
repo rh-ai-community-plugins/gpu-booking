@@ -153,8 +153,24 @@ export const adminToggleReservationSync = (enabled: boolean) =>
   });
 
 // GPU Discovery
+export interface DiscoveredFlavor {
+  name: string;
+  product: string;
+  nodeLabels?: Record<string, string>;
+  exists: boolean;
+  cpu: number;
+  memory: number;
+}
+
 export const adminTriggerDiscovery = () =>
-  request<{ status: string; resources: GPUResource[]; totalCpu: number; totalMemory: number; flavorName: string }>('/admin/discover', { method: 'POST' });
+  request<{
+    status: string;
+    resources: GPUResource[];
+    totalCpu: number;
+    totalMemory: number;
+    flavorName: string;
+    flavors: DiscoveredFlavor[];
+  }>('/admin/discover', { method: 'POST' });
 
 // Database export/import
 export async function adminExportDatabase(): Promise<void> {

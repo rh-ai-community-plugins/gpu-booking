@@ -24,9 +24,10 @@ var (
 	// (as the user) and add the Kueue labels and `default` LocalQueue to
 	// namespaces it books into.
 	NamespaceProvisioning = true
-	// ManageBaseline lets the plugin create the GPU ResourceFlavor and the
-	// `unreserved` ClusterQueue when they do not exist. Existing objects are
-	// never modified.
+	// ManageBaseline lets the plugin create the GPU ResourceFlavors and the
+	// `unreserved` ClusterQueue when they do not exist, and keep the
+	// `unreserved` ClusterQueue it created in sync with the flavors. Other
+	// existing objects are never modified.
 	ManageBaseline = true
 )
 
@@ -196,99 +197,202 @@ func provisionNamespace(ns string) error {
 	return nil
 }
 
-// ensureBaseline creates the GPU ResourceFlavor and the `unreserved`
-// ClusterQueue when they are missing. The flavor targets every GPU node and
-// tolerates the GPU nodes' NoSchedule/NoExecute taints.
-func ensureBaseline() error {
-	cfg := database.GetGPUConfig()
-	if len(cfg.Resources) == 0 {
+// labelBaseline marks the Kueue objects the plugin created as baseline; it
+// keeps a labeled `unreserved` ClusterQueue in sync with the GPU flavors.
+const labelBaseline = labelPrefix + "managed"
+
+// unreservedGap is the last logged list of flavors/resources missing from an
+// `unreserved` ClusterQueue the plugin does not manage (logged once per change).
+var unreservedGap string
+
+// syncFlavors returns which GPU flavors of the config exist, creating the
+// missing ones first when ManageBaseline is on (existing flavors are never
+// modified). The plugin's Kueue objects only reference existing flavors: a
+// missing one makes Kueue deactivate the whole queue.
+func syncFlavors(cfg *database.GPUConfig) map[string]bool {
+	known := map[string]DiscoveredFlavor{}
+	if p := lastFlavors.Load(); p != nil {
+		for _, f := range *p {
+			known[f.Name] = f
+		}
+	}
+	flavors := cfg.Flavors()
+	exists := map[string]bool{}
+	for _, flavor := range flavors {
+		ok, err := K8sResourceExists("/apis/kueue.x-k8s.io/v1beta1/resourceflavors/" + flavor)
+		if err != nil {
+			// Unknown: keep using it rather than drop its reservations.
+			slog.Error("baseline: cannot read ResourceFlavor", "flavor", flavor, "error", err)
+			exists[flavor] = true
+			continue
+		}
+		if !ok && ManageBaseline {
+			if ok, err = createFlavor(flavor, known[flavor], len(flavors) == 1); err != nil {
+				slog.Error("baseline: failed to create ResourceFlavor", "flavor", flavor, "error", err)
+			}
+		}
+		if !ok {
+			warnOnce("baseline: ResourceFlavor is missing; bookings of its GPU model reserve nothing until it exists", "flavor", flavor)
+		}
+		exists[flavor] = ok
+	}
+	return exists
+}
+
+// flavorList returns the config's flavors (in spec order) that exist; all of
+// them when existence is unknown (nil).
+func flavorList(cfg *database.GPUConfig, exists map[string]bool) []string {
+	var out []string
+	for _, f := range cfg.Flavors() {
+		if exists == nil || exists[f] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// createFlavor creates a ResourceFlavor from its discovered node labels and
+// tolerations. Without discovery info, only the flavor of a single-flavor
+// config can be created: it targets every GPU node. Returns whether the
+// flavor now exists.
+func createFlavor(name string, info DiscoveredFlavor, single bool) (bool, error) {
+	var err error
+	labels, tolerations := info.NodeLabels, info.Tolerations
+	if len(labels) == 0 {
+		if !single {
+			warnOnce("baseline: ResourceFlavor is missing and its GPU nodes are unknown; create it with nodeLabels selecting only that GPU model", "flavor", name)
+			return false, nil
+		}
+		labels = map[string]string{"nvidia.com/gpu.present": "true"}
+		if info.Name == "" { // not from discovery: read the GPU node taints
+			if tolerations, err = gpuNodeTolerations(); err != nil {
+				return false, err
+			}
+		}
+	}
+	spec := map[string]any{"nodeLabels": labels}
+	if len(tolerations) > 0 {
+		spec["tolerations"] = tolerations
+	}
+	created, err := k8sCreateIfMissing("/apis/kueue.x-k8s.io/v1beta1/resourceflavors", map[string]any{
+		"apiVersion": "kueue.x-k8s.io/v1beta1",
+		"kind":       "ResourceFlavor",
+		"metadata":   map[string]any{"name": name, "labels": map[string]string{labelBaseline: "baseline"}},
+		"spec":       spec,
+	})
+	if err != nil {
+		return false, err
+	}
+	if created {
+		slog.Info("baseline: created ResourceFlavor", "flavor", name, "nodeLabels", labels)
+	}
+	return true, nil
+}
+
+// ensureUnreservedQueue creates the `unreserved` ClusterQueue, or updates it
+// when it carries the baseline label (its resourceGroups are then the
+// plugin's), so it lists every existing GPU flavor and every GPU resource
+// (with quota 0: it only borrows from the cohort). An `unreserved` queue
+// without the label belongs to the admin: it is never modified, and what it
+// lacks is logged.
+func ensureUnreservedQueue(cfg *database.GPUConfig, exists map[string]bool) error {
+	flavors := flavorList(cfg, exists)
+	if len(flavors) == 0 {
 		return nil
 	}
-	flavor := database.FlavorName()
-
-	exists, err := K8sResourceExists("/apis/kueue.x-k8s.io/v1beta1/resourceflavors/" + flavor)
+	const path = "/apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved"
+	status, body, err := k8sRequest("GET", path, "", nil, k8sToken)
 	if err != nil {
 		return err
 	}
-	if !exists {
-		tolerations, err := gpuNodeTolerations()
-		if err != nil {
-			return err
+	switch {
+	case status == http.StatusOK:
+		var cq struct {
+			Metadata struct {
+				Labels map[string]string `json:"labels"`
+			} `json:"metadata"`
+			Spec struct {
+				ResourceGroups []struct {
+					CoveredResources []string `json:"coveredResources"`
+					Flavors          []struct {
+						Name string `json:"name"`
+					} `json:"flavors"`
+				} `json:"resourceGroups"`
+			} `json:"spec"`
 		}
-		spec := map[string]any{"nodeLabels": map[string]string{"nvidia.com/gpu.present": "true"}}
-		if len(tolerations) > 0 {
-			spec["tolerations"] = tolerations
+		if err := json.Unmarshal(body, &cq); err != nil {
+			return fmt.Errorf("parsing unreserved ClusterQueue: %w", err)
 		}
-		if created, err := k8sCreateIfMissing("/apis/kueue.x-k8s.io/v1beta1/resourceflavors", map[string]any{
-			"apiVersion": "kueue.x-k8s.io/v1beta1",
-			"kind":       "ResourceFlavor",
-			"metadata":   map[string]any{"name": flavor},
-			"spec":       spec,
-		}); err != nil {
-			return err
-		} else if created {
-			slog.Info("baseline: created ResourceFlavor", "flavor", flavor)
+		if cq.Metadata.Labels[labelBaseline] == "" {
+			has := map[string]bool{}
+			for _, rg := range cq.Spec.ResourceGroups {
+				for _, r := range rg.CoveredResources {
+					has["resource "+r] = true
+				}
+				for _, f := range rg.Flavors {
+					has["flavor "+f.Name] = true
+				}
+			}
+			var missing []string
+			for _, f := range flavors {
+				if !has["flavor "+f] {
+					missing = append(missing, "flavor "+f)
+				}
+			}
+			for _, r := range cfg.KubeResources() {
+				if !has["resource "+r] {
+					missing = append(missing, "resource "+r)
+				}
+			}
+			if gap := strings.Join(missing, ", "); gap != unreservedGap {
+				unreservedGap = gap
+				if gap != "" {
+					slog.Warn("baseline: the `unreserved` ClusterQueue is not managed by the plugin and lacks GPU flavors/resources; workloads cannot borrow them until an admin adds them (quota 0)", "missing", gap)
+				}
+			}
+			return nil
 		}
+	case status != http.StatusNotFound:
+		return fmt.Errorf("getting unreserved ClusterQueue returned %d: %s", status, truncateBody(body))
 	}
-
-	covered := []string{"cpu", "memory"}
-	quotas := []map[string]any{
-		{"name": "cpu", "nominalQuota": "0"},
-		{"name": "memory", "nominalQuota": "0"},
-	}
-	for _, spec := range cfg.Resources {
-		covered = append(covered, spec.Type)
-		quotas = append(quotas, map[string]any{"name": spec.Type, "nominalQuota": "0"})
-	}
-	created, err := k8sCreateIfMissing("/apis/kueue.x-k8s.io/v1beta1/clusterqueues", map[string]any{
+	err = k8sApply(path, map[string]any{
 		"apiVersion": "kueue.x-k8s.io/v1beta1",
 		"kind":       "ClusterQueue",
-		"metadata":   map[string]any{"name": "unreserved"},
+		"metadata":   map[string]any{"name": "unreserved", "labels": map[string]string{labelBaseline: "baseline"}},
 		"spec": map[string]any{
 			"cohort":            "unreserved",
 			"namespaceSelector": map[string]any{},
 			"preemption":        map[string]any{"reclaimWithinCohort": "Never"},
 			"queueingStrategy":  "BestEffortFIFO",
-			"resourceGroups": []map[string]any{{
-				"coveredResources": covered,
-				"flavors":          []map[string]any{{"name": flavor, "resources": quotas}},
-			}},
+			"resourceGroups":    kueueResourceGroups(cfg, flavors, func(string, string) string { return "0" }),
 		},
 	})
 	if err != nil {
 		return err
 	}
-	if created {
-		slog.Info("baseline: created unreserved ClusterQueue", "flavor", flavor)
+	if status == http.StatusNotFound {
+		slog.Info("baseline: created unreserved ClusterQueue", "flavors", flavors)
 	}
 	return nil
 }
 
 // gpuNodeTolerations returns tolerations matching the scheduling taints of
-// GPU nodes, deduplicated.
+// all GPU nodes.
 func gpuNodeTolerations() ([]map[string]any, error) {
-	body, err := K8sGet("/api/v1/nodes?labelSelector=nvidia.com%2Fgpu.present%3Dtrue")
+	nodes, err := discoverGPUNodes()
 	if err != nil {
 		return nil, err
 	}
-	var nodes struct {
-		Items []struct {
-			Spec struct {
-				Taints []struct {
-					Key    string `json:"key"`
-					Value  string `json:"value"`
-					Effect string `json:"effect"`
-				} `json:"taints"`
-			} `json:"spec"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal(body, &nodes); err != nil {
-		return nil, fmt.Errorf("parsing node list: %w", err)
-	}
+	return tolerationsFor(nodes), nil
+}
+
+// tolerationsFor returns tolerations matching the scheduling taints of the
+// nodes, deduplicated.
+func tolerationsFor(nodes []discoveredNode) []map[string]any {
 	seen := map[string]bool{}
 	var tolerations []map[string]any
-	for _, n := range nodes.Items {
-		for _, t := range n.Spec.Taints {
+	for _, n := range nodes {
+		for _, t := range n.Taints {
 			if t.Effect != "NoSchedule" && t.Effect != "NoExecute" {
 				continue
 			}
@@ -309,5 +413,5 @@ func gpuNodeTolerations() ([]map[string]any, error) {
 			tolerations = append(tolerations, tol)
 		}
 	}
-	return tolerations, nil
+	return tolerations
 }

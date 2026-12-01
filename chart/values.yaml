@@ -79,8 +79,14 @@ gpuDiscovery:
 
 # Static GPU resource config — only rendered when gpuDiscovery.enabled is false
 gpuConfig:
-  # Name of the Kueue ResourceFlavor used on every quota line the plugin creates
+  # Kueue ResourceFlavor of the resources that do not set their own `flavor`
   flavorName: "h200"
+  # Each resource: `type` is its booking key (keep it on existing installs; when
+  # omitted it is "<flavor>/<resource>", keys must be unique), `resource` the
+  # Kubernetes resource (default: `type`), `flavor` the ResourceFlavor selecting
+  # that GPU model's nodes (default: flavorName). With several GPU models, give
+  # each its `resource` and `flavor`. `share` is the share of one unit within
+  # its flavor; totalCpu/totalMemory are split evenly between flavors.
   resources:
     - name: "H200 Full GPU"
       type: "nvidia.com/gpu"

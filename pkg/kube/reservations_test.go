@@ -524,7 +524,7 @@ func TestApplyUserReservation_CQNamedAfterNamespace(t *testing.T) {
 			Memory:    8,
 			Until:     time.Now().Add(time.Hour).Unix(),
 		}
-		if err := applyUserReservation(res); err != nil {
+		if err := applyUserReservation(res, nil); err != nil {
 			t.Fatalf("applyUserReservation(%s): %v", ns, err)
 		}
 
@@ -584,7 +584,7 @@ func TestApplyUserReservation_RefusesForeignClusterQueue(t *testing.T) {
 	k8sHost, k8sToken, k8sHTTPClient = ts.URL, "test-token", ts.Client()
 	defer func() { k8sHost, k8sToken, k8sHTTPClient = origHost, origToken, origClient }()
 
-	err := applyUserReservation(userReservation{Namespace: "unreserved", Resources: map[string]int{"nvidia.com/gpu": 1}, CPU: 2, Memory: 8, Until: time.Now().Add(time.Hour).Unix()})
+	err := applyUserReservation(userReservation{Namespace: "unreserved", Resources: map[string]int{"nvidia.com/gpu": 1}, CPU: 2, Memory: 8, Until: time.Now().Add(time.Hour).Unix()}, nil)
 	if err == nil {
 		t.Fatal("expected an error for a ClusterQueue not managed by the plugin")
 	}

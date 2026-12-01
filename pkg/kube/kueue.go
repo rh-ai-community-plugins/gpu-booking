@@ -35,11 +35,11 @@ type k8sMetadata struct {
 }
 
 type k8sLocalQueueStatus struct {
-	ReservingWorkloads  int                   `json:"reservingWorkloads"`
-	AdmittedWorkloads   int                   `json:"admittedWorkloads"`
-	FlavorUsage         []k8sFlavorUsageEntry `json:"flavorUsage"`
-	FlavorsReservation  []k8sFlavorUsageEntry `json:"flavorsReservation"`
-	FlavorsUsage        []k8sFlavorUsageEntry `json:"flavorsUsage"`
+	ReservingWorkloads int                   `json:"reservingWorkloads"`
+	AdmittedWorkloads  int                   `json:"admittedWorkloads"`
+	FlavorUsage        []k8sFlavorUsageEntry `json:"flavorUsage"`
+	FlavorsReservation []k8sFlavorUsageEntry `json:"flavorsReservation"`
+	FlavorsUsage       []k8sFlavorUsageEntry `json:"flavorsUsage"`
 }
 
 type k8sFlavorUsageEntry struct {
@@ -277,11 +277,15 @@ func kueueSync() error {
 		for _, flavor := range flavors {
 			for _, res := range flavor.Resources {
 				count := parseResourceCount(res.Total)
-				if count <= 0 || !database.IsGPUResource(res.Name) {
+				if count <= 0 {
+					continue
+				}
+				spec, ok := database.GPUSpecFor(flavor.Name, res.Name)
+				if !ok {
 					continue
 				}
 
-				key := nsResKey{q.Metadata.Namespace, res.Name}
+				key := nsResKey{q.Metadata.Namespace, spec.Type}
 				aggregated[key] += count
 
 				if _, ok := nsCache[q.Metadata.Namespace]; !ok {
@@ -387,7 +391,6 @@ func parseResourceCount(total string) int {
 	return 0
 }
 
-
 func getBookingDates() []string {
 	today := time.Now().UTC()
 	var days int
@@ -446,7 +449,7 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 		})
 
 		// Build set of slots occupied by reserved bookings (per date) and count per user
-		reservedSlots := map[string]map[int]bool{}     // date -> set of slot indices
+		reservedSlots := map[string]map[int]bool{}      // date -> set of slot indices
 		reservedSlotUser := map[string]map[int]string{} // date -> slot index -> normalised user
 		userReserved := map[string]map[string]int{}     // date -> normalised user -> count of reserved slots
 		for _, date := range dates {

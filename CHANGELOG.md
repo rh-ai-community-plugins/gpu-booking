@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- One bookable resource per GPU model: GPU discovery groups nodes by `nvidia.com/gpu.product`
+  and gives each model (and its MIG profiles) its own Kueue ResourceFlavor. It reuses a flavor
+  selecting exactly that model's nodes, else creates one named after the model (`nvidia-l40s`)
+  on `nvidia.com/gpu.product`. A namespace's reservation queue lists only the models it booked,
+  so its workloads run on those; the `unreserved` Cohort lists every model, with CPU/memory from
+  that model's nodes. Workloads still request `nvidia.com/gpu`: when a namespace booked two
+  models, Kueue picks between them unless the workload sets a `nvidia.com/gpu.product` node
+  selector. The static `gpuConfig` accepts per-resource `resource` and `flavor`;
+  `/api/config` returns both.
+- The plugin keeps the `unreserved` ClusterQueue it created (now labeled
+  `gpubooking.openshift.io/managed: baseline`) listing every GPU flavor; an unlabeled one is
+  left alone and what it lacks is logged.
 - The plugin sets up Kueue and user namespaces itself, so admins only install and register it:
   - creates the GPU ResourceFlavor and the `unreserved` ClusterQueue when missing
     (`kueue.manageBaseline`, default on; existing objects are never modified);
@@ -34,6 +46,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking on clusters with several GPU models.** Bookings are keyed `<model>/<resource>`
+  (`nvidia-l40s/nvidia.com/gpu`) instead of the bare resource. On upgrade, the plugin rewrites
+  the keys of existing bookings when a single model has that resource, so single-model clusters
+  need no action and keep the same Kueue objects. With several models, bookings made before the
+  upgrade cannot be mapped to a model: their namespaces keep their existing queue until it
+  expires, then they reserve nothing and users must rebook. Static `gpuConfig` resources keep
+  their explicit `type` as their key.
+- Bookings whose key matches no current GPU resource are held: their namespace's existing queue
+  is kept as it is until its end, instead of being drained.
+- With GPU discovery on, the reservation sync waits for the first discovery instead of applying
+  the built-in fallback config. A GPU node that briefly loses its product label or GPUs keeps
+  its model's keys (0 units) until it is gone.
+- The admin **Discover GPUs** action is refused (409) when `gpuDiscovery.enabled=false`: its
+  result was not persisted and rewrote booking keys.
+- Reservation HardwareProfiles of models no longer booked, or under an older name, are deleted
+  at the next sync; with several models each is named after its flavor
+  (`reserved-nvidia-l40s-gpu`) and capped at that model's CPU/memory.
 - One Kueue ClusterQueue per booked namespace, named after the namespace: the user bookings and
   system bookings for the same namespace are summed into one reservation instead of two
   ClusterQueues fighting over the namespace's `reserved` LocalQueue. System booking queues are
@@ -64,6 +93,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mixed GPU models (e.g. L40S, L4 and T4 nodes, all advertising `nvidia.com/gpu`) were summed
+  into one bookable resource named after one model, and a booking could run on any of them.
 - Expired or cancelled reservations now actually evict their running workloads. The drain used to
   delete the namespace's `reserved` LocalQueue at once; Kueue finds an admitted workload's
   ClusterQueue through that LocalQueue, so `HoldAndDrain` never evicted anything and the queue

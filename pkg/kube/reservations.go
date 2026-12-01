@@ -3,12 +3,14 @@ package kube
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -117,10 +119,14 @@ func TriggerSyncReservations() {
 // target it. Its ClusterQueue is named after the namespace.
 type userReservation struct {
 	Namespace string
-	Resources map[string]int
+	Resources map[string]int // booked units per spec Type
 	CPU       int
 	Memory    int
-	Until     int64
+	// CPU (cores) and memory (Gi) reserved on each flavor: CPU and Memory
+	// split by the flavor of the booked GPUs.
+	FlavorCPU    map[string]int
+	FlavorMemory map[string]int
+	Until        int64
 }
 
 // bookingNamespace returns the namespace a booking applies to: the owner's
@@ -168,18 +174,24 @@ func SyncReservations() bool {
 	if k8sHost == "" || k8sToken == "" || !ReservationSyncEnabled {
 		return false
 	}
+	if DiscoveryEnabled && !discoveryApplied.Load() {
+		warnOnce("reservation sync: waiting for the first GPU discovery before applying reservations")
+		return false
+	}
 	syncMu.Lock()
 	defer syncMu.Unlock()
 
-	reservations, err := getActiveReservations()
+	reservations, held, err := getActiveReservations()
 	if err != nil {
 		slog.Error("reservation sync failed", "error", err)
 		return false
 	}
 
+	cfg := database.GetGPUConfig()
+	flavors := syncFlavors(cfg)
 	if ManageBaseline {
-		if err := ensureBaseline(); err != nil {
-			slog.Error("reservation sync: failed to ensure Kueue baseline", "error", err)
+		if err := ensureUnreservedQueue(cfg, flavors); err != nil {
+			slog.Error("reservation sync: failed to ensure the unreserved ClusterQueue", "error", err)
 		}
 	}
 
@@ -199,7 +211,13 @@ func SyncReservations() bool {
 		}
 	}
 
+	// Held namespaces count as booked, so their existing queue is neither
+	// drained nor removed (it ends when its until label passes); nothing is
+	// applied for them and the cohort does not subtract them.
 	booked := map[string]bool{}
+	for ns := range held {
+		booked[ns] = true
+	}
 	var holding []userReservation // reservations whose quota a ClusterQueue holds
 	for _, res := range reservations {
 		booked[res.Namespace] = true
@@ -214,8 +232,12 @@ func SyncReservations() bool {
 			holding = append(holding, res)
 			continue
 		}
-		if err := applyUserReservation(res); err != nil {
-			slog.Error("reservation sync: failed to apply reservation", "namespace", res.Namespace, "error", err)
+		if err := applyUserReservation(res, flavors); err != nil {
+			if errors.Is(err, errNoBookedFlavor) {
+				warnOnce("reservation sync: no ResourceFlavor exists for the GPU models booked for this namespace; its bookings reserve nothing", "namespace", res.Namespace)
+			} else {
+				slog.Error("reservation sync: failed to apply reservation", "namespace", res.Namespace, "error", err)
+			}
 			// The quota stays held when the namespace's queue already exists
 			// (transient failure); it is only released when nothing holds it.
 			if managed[res.Namespace] {
@@ -228,7 +250,7 @@ func SyncReservations() bool {
 
 	removeStaleReservations(queues, booked)
 
-	if err := applyCohortRemaining(holding); err != nil {
+	if err := applyCohortRemaining(holding, flavors); err != nil {
 		slog.Error("reservation sync: failed to update cohort", "error", err)
 	}
 
@@ -308,11 +330,20 @@ func retireClusterQueue(item k8sResourceItem, ns string, cleanupNamespace bool) 
 	return true
 }
 
-func getActiveReservations() ([]userReservation, error) {
-	return getActiveReservationsAt(time.Now().UTC())
+func getActiveReservations() ([]userReservation, map[string]bool, error) {
+	return activeReservationsAt(time.Now().UTC())
 }
 
 func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
+	res, _, err := activeReservationsAt(now)
+	return res, err
+}
+
+// activeReservationsAt returns the reservations active at now, and the
+// namespaces with active bookings whose key matches no GPU resource (a model
+// missing from discovery for now, or a booking made before the cluster had
+// several models). Those are held: their existing queue is left as is.
+func activeReservationsAt(now time.Time) ([]userReservation, map[string]bool, error) {
 	db := database.DB()
 	yesterday := now.AddDate(0, 0, -1).Format("2006-01-02")
 	tomorrow := now.AddDate(0, 0, 1).Format("2006-01-02")
@@ -323,7 +354,7 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		yesterday, tomorrow, database.SourceReserved,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("querying reservations: %w", err)
+		return nil, nil, fmt.Errorf("querying reservations: %w", err)
 	}
 	defer rows.Close()
 
@@ -331,6 +362,8 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 	// apply to the same namespace share its ClusterQueue and LocalQueue.
 	userMap := map[string]map[string]map[int]bool{}
 	userMaxUtcEnd := map[string]time.Time{}
+	unknown := map[string]bool{}
+	held := map[string]bool{}
 	for rows.Next() {
 		var user, resource, date string
 		var slotIndex, startHour, endHour int
@@ -339,10 +372,6 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		if err := rows.Scan(&user, &resource, &slotIndex, &date, &startHour, &endHour, &utcOffset, &bookingType); err != nil {
 			continue
 		}
-		if !database.IsGPUResource(resource) {
-			continue
-		}
-
 		base, err := time.Parse("2006-01-02", date)
 		if err != nil {
 			continue
@@ -355,6 +384,11 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		}
 
 		key := bookingNamespace(user, bookingType == database.BookingTypeSystem)
+		if !database.IsGPUResource(resource) {
+			unknown[resource] = true
+			held[key] = true
+			continue
+		}
 		if _, ok := userMap[key]; !ok {
 			userMap[key] = map[string]map[int]bool{}
 		}
@@ -368,13 +402,21 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterating reservation rows: %w", err)
+		return nil, nil, fmt.Errorf("iterating reservation rows: %w", err)
+	}
+	if len(unknown) > 0 {
+		names := make([]string, 0, len(unknown))
+		for r := range unknown {
+			names = append(names, r)
+		}
+		sort.Strings(names)
+		warnOnce("reservation sync: active bookings of GPU resources that are not configured now; their namespaces' queues are kept as they are until they expire", "resources", names)
 	}
 
+	cfg := database.GetGPUConfig()
 	var reservations []userReservation
 	for key, resourceSlots := range userMap {
 		resources := map[string]int{}
-		cfg := database.GetGPUConfig()
 		for _, spec := range cfg.Resources {
 			resources[spec.Type] = 0
 		}
@@ -385,32 +427,37 @@ func getActiveReservationsAt(now time.Time) ([]userReservation, error) {
 		until := userMaxUtcEnd[key]
 
 		res := userReservation{
-			Namespace: key,
-			Resources: resources,
-			Until:     until.Unix(),
+			Namespace:    key,
+			Resources:    resources,
+			FlavorCPU:    map[string]int{},
+			FlavorMemory: map[string]int{},
+			Until:        until.Unix(),
 		}
-		for gpuRes, count := range resources {
-			spec, ok := database.GPUSpecByType(gpuRes)
-			if !ok {
+		// CPU/memory go to the flavors with booked GPUs: each spec of such a
+		// flavor adds its share of the flavor's nodes, at least 2 CPU / 8Gi.
+		bookedFlavors := map[string]bool{}
+		for _, spec := range cfg.Resources {
+			if resources[spec.Type] > 0 {
+				bookedFlavors[spec.Flavor] = true
+			}
+		}
+		for _, spec := range cfg.Resources {
+			if !bookedFlavors[spec.Flavor] {
 				continue
 			}
-			cfg := database.GetGPUConfig()
-			share := float64(count) * spec.Share
-			cpu := int(math.Ceil(share * float64(cfg.TotalCPU)))
-			if cpu < 2 {
-				cpu = 2
-			}
-			mem := int(math.Ceil(share * float64(cfg.TotalMemory)))
-			if mem < 8 {
-				mem = 8
-			}
+			flavorCPU, flavorMem := cfg.FlavorCapacity(spec.Flavor)
+			share := float64(resources[spec.Type]) * spec.Share
+			cpu := max(2, int(math.Ceil(share*float64(flavorCPU))))
+			mem := max(8, int(math.Ceil(share*float64(flavorMem))))
+			res.FlavorCPU[spec.Flavor] += cpu
+			res.FlavorMemory[spec.Flavor] += mem
 			res.CPU += cpu
 			res.Memory += mem
 		}
 		reservations = append(reservations, res)
 	}
 
-	return reservations, nil
+	return reservations, held, nil
 }
 
 func normalizedResourceID(resource string) string {
@@ -427,23 +474,91 @@ func normalizedResourceID(resource string) string {
 	return short
 }
 
-func applyUserReservation(res userReservation) error {
+// kueueResourceGroups returns the single resourceGroup of the plugin's Kueue
+// quota objects: cpu, memory and every GPU resource, with one flavors[] entry
+// per given flavor listing every covered resource (Kueue requires it) at
+// quota(flavor, resource).
+func kueueResourceGroups(cfg *database.GPUConfig, flavorNames []string, quota func(flavor, resource string) string) []map[string]any {
+	covered := append([]string{"cpu", "memory"}, cfg.KubeResources()...)
+	var flavors []map[string]any
+	for _, flavor := range flavorNames {
+		resources := make([]map[string]any, 0, len(covered))
+		for _, r := range covered {
+			resources = append(resources, map[string]any{"name": r, "nominalQuota": quota(flavor, r)})
+		}
+		flavors = append(flavors, map[string]any{"name": flavor, "resources": resources})
+	}
+	return []map[string]any{{"coveredResources": covered, "flavors": flavors}}
+}
+
+// unitsByFlavor sums units keyed by spec Type into flavor -> resource -> units.
+func unitsByFlavor(cfg *database.GPUConfig, units func(spec database.GPUResourceSpec) int) map[string]map[string]int {
+	out := map[string]map[string]int{}
+	for _, spec := range cfg.Resources {
+		if out[spec.Flavor] == nil {
+			out[spec.Flavor] = map[string]int{}
+		}
+		out[spec.Flavor][spec.Resource] += units(spec)
+	}
+	return out
+}
+
+// reservedProfileName names a reservation HardwareProfile: "reserved-gpu",
+// "reserved-mig-18gb", ... with the flavor inserted when the config has
+// several flavors ("reserved-nvidia-l40s-gpu").
+func reservedProfileName(spec database.GPUResourceSpec, multiFlavor bool) string {
+	if multiFlavor {
+		return "reserved-" + spec.Flavor + "-" + normalizedResourceID(spec.Resource)
+	}
+	return "reserved-" + normalizedResourceID(spec.Resource)
+}
+
+var errNoBookedFlavor = errors.New("no ResourceFlavor exists for the booked GPU models")
+
+// applyUserReservation applies a namespace's reservation: its ClusterQueue
+// (listing only the booked flavors that exist), `reserved` LocalQueue and
+// HardwareProfiles. exists says which flavors exist (nil: all).
+func applyUserReservation(res userReservation, exists map[string]bool) error {
 	ns := res.Namespace
 	cqName := res.Namespace
 	untilStr := strconv.FormatInt(res.Until, 10)
 
-	coveredResources := []string{"cpu", "memory"}
-	quotaResources := []map[string]any{
-		{"name": "cpu", "nominalQuota": strconv.Itoa(res.CPU)},
-		{"name": "memory", "nominalQuota": fmt.Sprintf("%dGi", res.Memory)},
-	}
 	cfg := database.GetGPUConfig()
-	for _, spec := range cfg.Resources {
-		coveredResources = append(coveredResources, spec.Type)
-		count := res.Resources[spec.Type]
-		quotaResources = append(quotaResources, map[string]any{
-			"name": spec.Type, "nominalQuota": strconv.Itoa(count),
-		})
+	multiFlavor := len(cfg.Flavors()) > 1
+	gpus := unitsByFlavor(cfg, func(spec database.GPUResourceSpec) int { return res.Resources[spec.Type] })
+	// Only the booked models: a workload on the `reserved` queue can only
+	// run on a model the namespace booked.
+	listed := map[string]bool{}
+	var flavors []string
+	for _, f := range flavorList(cfg, exists) {
+		for _, units := range gpus[f] {
+			if units > 0 && !listed[f] {
+				listed[f] = true
+				flavors = append(flavors, f)
+			}
+		}
+	}
+	if len(flavors) == 0 {
+		return errNoBookedFlavor
+	}
+	resourceGroups := kueueResourceGroups(cfg, flavors, func(flavor, r string) string {
+		switch r {
+		case "cpu":
+			return strconv.Itoa(res.FlavorCPU[flavor])
+		case "memory":
+			return fmt.Sprintf("%dGi", res.FlavorMemory[flavor])
+		}
+		return strconv.Itoa(gpus[flavor][r])
+	})
+	// With one flavor the fungibility settings change nothing (single-model
+	// clusters keep the values of earlier releases). With several booked
+	// models, Borrow would stop at the first one that fits by borrowing from
+	// the cohort, even when a later one has free reserved quota.
+	// TryNextFlavor looks at all of them; Kueue then ranks Fit (preferring
+	// less borrowing) above Preempt/Reclaim, and the first flavor wins ties.
+	whenCanBorrow := "Borrow"
+	if len(flavors) > 1 {
+		whenCanBorrow = "TryNextFlavor"
 	}
 
 	// ClusterQueues are named after their namespace: never take over a
@@ -489,22 +604,12 @@ func applyUserReservation(res userReservation) error {
 				"withinClusterQueue":  "Never",
 			},
 			"flavorFungibility": map[string]any{
-				"whenCanBorrow":  "Borrow",
+				"whenCanBorrow":  whenCanBorrow,
 				"whenCanPreempt": "TryNextFlavor",
 			},
 			"queueingStrategy": "BestEffortFIFO",
 			"stopPolicy":       "None",
-			"resourceGroups": []map[string]any{
-				{
-					"coveredResources": coveredResources,
-					"flavors": []map[string]any{
-						{
-							"name":      database.FlavorName(),
-							"resources": quotaResources,
-						},
-					},
-				},
-			},
+			"resourceGroups":   resourceGroups,
 		},
 	}
 	if err := k8sApply("/apis/kueue.x-k8s.io/v1beta1/clusterqueues/"+cqName, cq); err != nil {
@@ -545,12 +650,25 @@ func applyUserReservation(res userReservation) error {
 		slog.Error("reservation sync: failed to apply LocalQueue", "namespace", ns, "error", err)
 	}
 
-	for gpuRes, count := range res.Resources {
+	desired := map[string]bool{}
+	for _, spec := range cfg.Resources {
+		count := res.Resources[spec.Type]
+		if (multiFlavor && count == 0) || !listed[spec.Flavor] {
+			continue
+		}
+		gpuRes := spec.Resource
 		normalized := normalizedResourceID(gpuRes)
-		profileName := "reserved-" + normalized
+		profileName := reservedProfileName(spec, multiFlavor)
+		displayName, unitName := strings.ToUpper(normalized), gpuRes
+		if multiFlavor {
+			displayName, unitName = spec.Name, spec.Name
+		}
 
-		defaultCPU := min(2, res.CPU)
-		defaultMemGi := min(8, res.Memory)
+		desired[profileName] = true
+		// Caps: what the namespace reserved on this model's flavor.
+		maxCPU, maxMemGi := res.FlavorCPU[spec.Flavor], res.FlavorMemory[spec.Flavor]
+		defaultCPU := min(2, maxCPU)
+		defaultMemGi := min(8, maxMemGi)
 
 		identifiers := []map[string]any{
 			{
@@ -558,7 +676,7 @@ func applyUserReservation(res userReservation) error {
 				"displayName":  "CPU",
 				"resourceType": "CPU",
 				"minCount":     "250m",
-				"maxCount":     res.CPU,
+				"maxCount":     maxCPU,
 				"defaultCount": defaultCPU,
 			},
 			{
@@ -566,7 +684,7 @@ func applyUserReservation(res userReservation) error {
 				"displayName":  "Memory",
 				"resourceType": "Memory",
 				"minCount":     "250Mi",
-				"maxCount":     fmt.Sprintf("%dGi", res.Memory),
+				"maxCount":     fmt.Sprintf("%dGi", maxMemGi),
 				"defaultCount": fmt.Sprintf("%dGi", defaultMemGi),
 			},
 			{
@@ -591,9 +709,9 @@ func applyUserReservation(res userReservation) error {
 				"annotations": map[string]string{
 					"opendatahub.io/dashboard-feature-visibility": "[]",
 					"opendatahub.io/disabled":                     "false",
-					"opendatahub.io/display-name":                 "Reserved " + strings.ToUpper(normalized),
+					"opendatahub.io/display-name":                 "Reserved " + displayName,
 					"opendatahub.io/managed":                      "false",
-					"opendatahub.io/description":                  fmt.Sprintf("Your reserved quota of %d %s", count, gpuRes),
+					"opendatahub.io/description":                  fmt.Sprintf("Your reserved quota of %d %s", count, unitName),
 				},
 			},
 			"spec": map[string]any{
@@ -616,41 +734,37 @@ func applyUserReservation(res userReservation) error {
 		}
 	}
 
-	return nil
-}
-
-func applyCohortRemaining(reservations []userReservation) error {
-	cfg := database.GetGPUConfig()
-	if len(cfg.Resources) == 0 {
-		return nil
-	}
-	remainingCPU := cfg.TotalCPU
-	remainingMem := cfg.TotalMemory
-	remainingGPUs := map[string]int{}
-	for _, spec := range cfg.Resources {
-		remainingGPUs[spec.Type] = spec.Count
-	}
-
-	for _, res := range reservations {
-		remainingCPU -= res.CPU
-		remainingMem -= res.Memory
-		for gpuRes, count := range res.Resources {
-			remainingGPUs[gpuRes] -= count
+	// Profiles of models no longer booked, or under an older name (e.g.
+	// reserved-gpu before a second GPU model appeared), go now.
+	hpBase := fmt.Sprintf("/apis/infrastructure.opendatahub.io/v1/namespaces/%s/hardwareprofiles", ns)
+	if items, err := k8sListWithLabel(hpBase, labelUntil); err == nil {
+		for _, hp := range items {
+			if !desired[hp.Name] {
+				if err := k8sDeletePath(hpBase + "/" + hp.Name); err != nil {
+					slog.Error("reservation sync: failed to delete stale HardwareProfile", "namespace", ns, "profile", hp.Name, "error", err)
+				}
+			}
 		}
 	}
 
-	coveredResources := []string{"cpu", "memory"}
-	quotaResources := []map[string]any{
-		{"name": "cpu", "nominalQuota": strconv.Itoa(remainingCPU)},
-		{"name": "memory", "nominalQuota": fmt.Sprintf("%dGi", remainingMem)},
-	}
-	for res, count := range remainingGPUs {
-		coveredResources = append(coveredResources, res)
-		quotaResources = append(quotaResources, map[string]any{
-			"name": res, "nominalQuota": strconv.Itoa(count),
-		})
-	}
+	return nil
+}
 
+// applyCohortRemaining sets the `unreserved` Cohort's quota: per existing
+// flavor (exists; nil: all), its capacity minus the reservations on it.
+func applyCohortRemaining(reservations []userReservation, exists map[string]bool) error {
+	cfg := database.GetGPUConfig()
+	flavors := flavorList(cfg, exists)
+	if len(flavors) == 0 {
+		return nil
+	}
+	remaining := unitsByFlavor(cfg, func(spec database.GPUResourceSpec) int {
+		n := spec.Count
+		for _, res := range reservations {
+			n -= res.Resources[spec.Type]
+		}
+		return n
+	})
 	cohort := map[string]any{
 		"apiVersion": "kueue.x-k8s.io/v1beta1",
 		"kind":       "Cohort",
@@ -658,17 +772,27 @@ func applyCohortRemaining(reservations []userReservation) error {
 			"name": "unreserved",
 		},
 		"spec": map[string]any{
-			"resourceGroups": []map[string]any{
-				{
-					"coveredResources": coveredResources,
-					"flavors": []map[string]any{
-						{
-							"name":      database.FlavorName(),
-							"resources": quotaResources,
-						},
-					},
-				},
-			},
+			"resourceGroups": kueueResourceGroups(cfg, flavors, func(flavor, r string) string {
+				cpu, mem := cfg.FlavorCapacity(flavor)
+				for _, res := range reservations {
+					cpu -= res.FlavorCPU[flavor]
+					mem -= res.FlavorMemory[flavor]
+				}
+				n, unit := remaining[flavor][r], ""
+				switch r {
+				case "cpu":
+					n = cpu
+				case "memory":
+					n, unit = mem, "Gi"
+				}
+				// Never negative (invalid in Kueue), e.g. while a model's GPUs
+				// are gone but its bookings remain.
+				if n < 0 {
+					warnOnce("reservation sync: reservations exceed a flavor's capacity; its cohort quota is clamped to 0", "flavor", flavor, "resource", r)
+					n = 0
+				}
+				return strconv.Itoa(n) + unit
+			}),
 		},
 	}
 

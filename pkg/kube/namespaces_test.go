@@ -165,9 +165,16 @@ func TestCreateUserProject_Forbidden(t *testing.T) {
 	}
 }
 
+// runBaseline runs the baseline steps of a reservation sync.
+func runBaseline() error {
+	cfg := database.GetGPUConfig()
+	return ensureUnreservedQueue(cfg, syncFlavors(cfg))
+}
+
 func TestEnsureBaseline_CreatesMissing(t *testing.T) {
 	origCfg := database.GetGPUConfig()
 	defer database.SetGPUConfig(origCfg)
+	lastFlavors.Store(nil) // static config: no discovery
 	database.SetGPUConfig(&database.GPUConfig{
 		Resources:  []database.GPUResourceSpec{{Type: "nvidia.com/gpu", Count: 8}, {Type: "nvidia.com/mig-1g.18gb", Count: 4}},
 		FlavorName: "gpu",
@@ -180,11 +187,11 @@ func TestEnsureBaseline_CreatesMissing(t *testing.T) {
 		"GET /api/v1/nodes": {200, `{"items":[
 			{"spec":{"taints":[{"key":"nvidia.com/gpu","value":"h200","effect":"NoSchedule"},{"key":"node.kubernetes.io/unreachable","effect":"NoExecute"}]}},
 			{"spec":{"taints":[{"key":"nvidia.com/gpu","value":"h200","effect":"NoSchedule"},{"key":"soft","effect":"PreferNoSchedule"}]}}]}`},
-		"POST /apis/kueue.x-k8s.io/v1beta1/resourceflavors": {201, `{}`},
-		"POST /apis/kueue.x-k8s.io/v1beta1/clusterqueues":   {201, `{}`},
+		"POST /apis/kueue.x-k8s.io/v1beta1/resourceflavors":           {201, `{}`},
+		"PATCH /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved": {201, `{}`},
 	})
-	if err := ensureBaseline(); err != nil {
-		t.Fatalf("ensureBaseline: %v", err)
+	if err := runBaseline(); err != nil {
+		t.Fatalf("baseline: %v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
@@ -193,7 +200,7 @@ func TestEnsureBaseline_CreatesMissing(t *testing.T) {
 		switch r.Method + " " + r.Path {
 		case "POST /apis/kueue.x-k8s.io/v1beta1/resourceflavors":
 			flavor = r.Body
-		case "POST /apis/kueue.x-k8s.io/v1beta1/clusterqueues":
+		case "PATCH /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved":
 			cq = r.Body
 		}
 	}
@@ -215,6 +222,9 @@ func TestEnsureBaseline_CreatesMissing(t *testing.T) {
 	if fl := rg["flavors"].([]any)[0].(map[string]any)["name"]; fl != "gpu" {
 		t.Errorf("clusterqueue flavor = %v, want gpu", fl)
 	}
+	if l := cq["metadata"].(map[string]any)["labels"].(map[string]any)[labelBaseline]; l != "baseline" {
+		t.Errorf("unreserved ClusterQueue label = %v, want the baseline label", l)
+	}
 }
 
 func TestEnsureBaseline_LeavesExistingFlavor(t *testing.T) {
@@ -222,22 +232,116 @@ func TestEnsureBaseline_LeavesExistingFlavor(t *testing.T) {
 	defer database.SetGPUConfig(origCfg)
 	database.SetGPUConfig(&database.GPUConfig{Resources: []database.GPUResourceSpec{{Type: "nvidia.com/gpu", Count: 8}}, FlavorName: "gpu"})
 
+	// An admin-owned `unreserved` queue (no baseline label) is never modified.
 	reqs, mu := fakeAPIServer(t, map[string]struct {
 		status int
 		body   string
 	}{
-		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/gpu": {200, `{}`},
-		"POST /apis/kueue.x-k8s.io/v1beta1/clusterqueues":      {409, `{}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/gpu":      {200, `{}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved": {200, `{"metadata":{"name":"unreserved"},"spec":{"resourceGroups":[{"coveredResources":["cpu","memory","nvidia.com/gpu"],"flavors":[{"name":"gpu"}]}]}}`},
 	})
-	if err := ensureBaseline(); err != nil {
-		t.Fatalf("ensureBaseline: %v", err)
+	if err := runBaseline(); err != nil {
+		t.Fatalf("baseline: %v", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()
 	for _, r := range *reqs {
-		if r.Path == "/apis/kueue.x-k8s.io/v1beta1/resourceflavors" || r.Path == "/api/v1/nodes" {
-			t.Errorf("unexpected %s %s with an existing flavor", r.Method, r.Path)
+		if r.Path == "/apis/kueue.x-k8s.io/v1beta1/resourceflavors" || r.Path == "/api/v1/nodes" || r.Method == "PATCH" || r.Method == "POST" {
+			t.Errorf("unexpected %s %s with existing objects", r.Method, r.Path)
 		}
+	}
+}
+
+func TestEnsureBaseline_MixedModels(t *testing.T) {
+	origCfg := database.GetGPUConfig()
+	t.Cleanup(func() { database.SetGPUConfig(origCfg); lastFlavors.Store(nil); unreservedGap = "" })
+	ApplyDiscoveryResult(discoverFrom(mixedClusterNodes(), nil))
+
+	labeled := `{"metadata":{"name":"unreserved","labels":{"gpubooking.openshift.io/managed":"baseline"}},"spec":{}}`
+	reqs, mu := fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/nvidia-l40s": {200, `{}`},
+		"POST /apis/kueue.x-k8s.io/v1beta1/resourceflavors":            {201, `{}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved":    {200, labeled},
+		"PATCH /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved":  {200, `{}`},
+	})
+	if err := runBaseline(); err != nil {
+		t.Fatalf("baseline: %v", err)
+	}
+	mu.Lock()
+	created := map[string]map[string]any{}
+	var cq map[string]any
+	for _, r := range *reqs {
+		switch {
+		case r.Method == "POST" && r.Path == "/apis/kueue.x-k8s.io/v1beta1/resourceflavors":
+			created[r.Body["metadata"].(map[string]any)["name"].(string)] = r.Body["spec"].(map[string]any)
+		case r.Method == "PATCH" && r.Path == "/apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved":
+			cq = r.Body
+		case r.Path == "/api/v1/nodes":
+			t.Errorf("nodes listed again: discovery already has their taints")
+		}
+	}
+	mu.Unlock()
+
+	// The existing L40S flavor is left alone; L4 and T4 get product flavors.
+	if len(created) != 2 {
+		t.Fatalf("created flavors = %v, want nvidia-l4 and tesla-t4", created)
+	}
+	for name, product := range map[string]string{"nvidia-l4": "NVIDIA-L4", "tesla-t4": "Tesla-T4"} {
+		spec := created[name]
+		labels, _ := spec["nodeLabels"].(map[string]any)
+		tols, _ := spec["tolerations"].([]any)
+		if len(labels) != 1 || labels["nvidia.com/gpu.product"] != product {
+			t.Errorf("%s nodeLabels = %v, want nvidia.com/gpu.product=%s", name, labels, product)
+		}
+		if len(tols) != 1 || tols[0].(map[string]any)["value"] != strings.ToLower(product) {
+			t.Errorf("%s tolerations = %v, want its nodes' taint", name, tols)
+		}
+	}
+
+	// The labeled `unreserved` queue is updated to list every flavor at 0.
+	if cq == nil {
+		t.Fatal("labeled unreserved ClusterQueue not updated")
+	}
+	rg := cq["spec"].(map[string]any)["resourceGroups"].([]any)[0].(map[string]any)
+	var names []string
+	for _, fl := range rg["flavors"].([]any) {
+		f := fl.(map[string]any)
+		names = append(names, f["name"].(string))
+		for _, r := range f["resources"].([]any) {
+			if q := r.(map[string]any)["nominalQuota"]; q != "0" {
+				t.Errorf("unreserved %s quota = %v, want 0", f["name"], q)
+			}
+		}
+	}
+	if strings.Join(names, ",") != "nvidia-l4,nvidia-l40s,tesla-t4" {
+		t.Errorf("unreserved flavors = %v", names)
+	}
+
+	// An unlabeled `unreserved` queue is left alone; what it lacks is logged.
+	reqs, mu = fakeAPIServer(t, map[string]struct {
+		status int
+		body   string
+	}{
+		"GET /apis/kueue.x-k8s.io/v1beta1/clusterqueues/unreserved":    {200, `{"metadata":{"name":"unreserved"},"spec":{"resourceGroups":[{"coveredResources":["cpu","memory","nvidia.com/gpu"],"flavors":[{"name":"nvidia-l40s"}]}]}}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/nvidia-l4":   {200, `{}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/nvidia-l40s": {200, `{}`},
+		"GET /apis/kueue.x-k8s.io/v1beta1/resourceflavors/tesla-t4":    {200, `{}`},
+	})
+	if err := runBaseline(); err != nil {
+		t.Fatalf("baseline: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, r := range *reqs {
+		if r.Method != "GET" {
+			t.Errorf("unexpected %s %s on admin-owned objects", r.Method, r.Path)
+		}
+	}
+	if unreservedGap != "flavor nvidia-l4, flavor tesla-t4" {
+		t.Errorf("logged gap = %q", unreservedGap)
 	}
 }
 

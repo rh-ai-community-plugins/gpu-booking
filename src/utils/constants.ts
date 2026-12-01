@@ -1,6 +1,11 @@
 export interface GPUResource {
   name: string;
+  /** Bookable key: "<model>/<resource>", e.g. nvidia-l40s/nvidia.com/gpu (static configs may set their own). */
   type: string;
+  /** Kubernetes extended resource, e.g. nvidia.com/gpu (absent from old backends). */
+  resource?: string;
+  /** Kueue ResourceFlavor backing this resource. */
+  flavor?: string;
   count: number;
   share: number;
   gpuEquivalent: number;
@@ -35,6 +40,18 @@ export function buildGpuEquivalentMap(resources: GPUResource[]): Record<string, 
   const m: Record<string, number> = {};
   for (const r of resources) m[r.type] = r.gpuEquivalent;
   return m;
+}
+
+/** Page subtitle detail: the GPU models (from the full-GPU resource names) and MIG partitioning. */
+export function gpuModelSummary(resources: GPUResource[]): string {
+  const models = resources
+    .filter((r) => r.name.endsWith(' Full GPU'))
+    .map((r) => r.name.replace(/ Full GPU$/, ''));
+  const hasMig = resources.some((r) => (r.resource ?? r.type).includes('/mig-'));
+  const parts = [];
+  if (models.length > 0) parts.push(models.join(', '));
+  if (hasMig) parts.push(models.length > 0 ? 'with MIG partitioning' : 'MIG partitions');
+  return parts.join(' ');
 }
 
 export function totalGpuEquivalents(resources: GPUResource[]): number {

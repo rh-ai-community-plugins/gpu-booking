@@ -19,7 +19,7 @@ This page is for **cluster administrators**. It sums up what the cluster needs a
 | Kueue operator and instance | `oc get kueue cluster` |
 | GPU nodes (NFD + NVIDIA GPU Operator) | `oc get nodes -l nvidia.com/gpu.present=true` |
 
-Every GPU and MIG resource the nodes advertise (e.g. `nvidia.com/gpu`, `nvidia.com/mig-1g.18gb`) becomes a bookable resource.
+Every GPU and MIG resource the nodes advertise (e.g. `nvidia.com/gpu`, `nvidia.com/mig-1g.18gb`) becomes a bookable resource, once per GPU model (`nvidia.com/gpu.product`) when the cluster mixes models.
 
 <div class="alert alert-info">
   <strong>No physical GPUs?</strong> The fake-gpu-operator simulates the GPU stack for labs and demos. Everything in the booking app works the same against simulated GPUs.
@@ -29,12 +29,12 @@ Every GPU and MIG resource the nodes advertise (e.g. `nvidia.com/gpu`, `nvidia.c
 
 With the default chart values there is nothing to set up. The plugin:
 
-- creates the GPU `ResourceFlavor` and the `unreserved` ClusterQueue if they are missing (`kueue.manageBaseline`);
+- creates the GPU `ResourceFlavor` (one per GPU model) and the `unreserved` ClusterQueue if they are missing (`kueue.manageBaseline`);
 - creates a user's `user-<username>` namespace at their first booking, as the user, when they may create projects (`userNamespaces.provision`);
 - adds the Kueue/dashboard labels and a `default` LocalQueue to every namespace it books into;
 - manages the `unreserved` Cohort and the per-booking queues and hardware profiles.
 
-It never modifies objects that already exist. If users cannot create projects on your cluster, create their namespaces yourself:
+It never modifies objects that already exist, except the `unreserved` ClusterQueue it created (label `gpubooking.openshift.io/managed: baseline`), which it keeps listing every GPU flavor. With `kueue.manageBaseline=false` on a cluster with several GPU models, create one flavor per model with `nodeLabels: {nvidia.com/gpu.product: <product>}`; the backend logs the missing ones. If users cannot create projects on your cluster, create their namespaces yourself:
 
 ```bash
 oc create namespace user-alice

@@ -6,7 +6,7 @@ The plugin sets up Kueue and user namespaces itself:
 
 | What | When | Chart value to turn it off |
 |---|---|---|
-| GPU `ResourceFlavor` and `unreserved` ClusterQueue (steps 1–2 below) | First sync after install, only if missing | `kueue.manageBaseline=false` |
+| GPU `ResourceFlavor`s (one per GPU model) and `unreserved` ClusterQueue (steps 1–2 below) | First sync after install, only if missing; the `unreserved` queue it created is kept in sync with the flavors | `kueue.manageBaseline=false` |
 | The user's namespace `user-<username>` | At the user's first booking, created **as the user** (OpenShift project request) | `userNamespaces.provision=false` |
 | Kueue/dashboard labels and a `default` LocalQueue on any namespace it books into (steps 3–4) | At each reservation sync, only what is missing | `userNamespaces.provision=false` |
 | The `unreserved` Cohort, per-booking queues and hardware profiles | Always | — |
@@ -14,7 +14,15 @@ The plugin sets up Kueue and user namespaces itself:
 The user namespace is only the **default** booking target: in the booking dialog, users can
 also book for any dashboard project they administer ([step 4](#4-project-namespaces)).
 
-The plugin never modifies objects that already exist: your own flavor, queues and labels win.
+The plugin never modifies objects that already exist: your own flavors, queues and labels win.
+The one exception is an `unreserved` ClusterQueue labeled `gpubooking.openshift.io/managed:
+baseline` (the plugin created it): its `resourceGroups` belong to the plugin, which keeps them
+listing every GPU flavor. Remove the label to take the queue over.
+
+> **`unreserved` from a pre-release build:** builds before this label existed created the
+> queue without it, so the plugin leaves it alone and logs the flavors it lacks. Either label it
+> (`oc label clusterqueue unreserved gpubooking.openshift.io/managed=baseline`) or add the
+> flavors yourself ([step 2](#2-create-the-unreserved-clusterqueue)).
 A ValidatingAdmissionPolicy (`bff.namespaceGuard.enabled`, on by default) restricts the
 backend to adding the two labels to namespaces.
 
@@ -65,11 +73,36 @@ EOF
 > the plugin uses `gpuConfig.flavorName` from the chart values (default `h200`): install with
 > `--set gpuConfig.flavorName=gpu`.
 
+**Several GPU models** (e.g. L40S, L4 and T4 nodes): create one flavor per model instead,
+selecting only that model's nodes, or bookings of one model can run on another:
+
+```bash
+oc get nodes -l nvidia.com/gpu.present=true -L nvidia.com/gpu.product   # the models
+
+for PRODUCT in NVIDIA-L40S NVIDIA-L4 Tesla-T4; do
+oc apply -f - <<EOF
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: $(echo "$PRODUCT" | tr 'A-Z_' 'a-z-')
+spec:
+  nodeLabels:
+    nvidia.com/gpu.product: $PRODUCT
+EOF
+done
+```
+
+Add each model's GPU taint as `tolerations`, as above. Discovery picks these flavors by their
+node labels; a flavor on `nvidia.com/gpu.present` selects every model and is ignored on such
+a cluster. With a static GPU config, set each resource's `flavor` (see the chart reference in
+[OPENSHIFT_DEPLOY.md](../deployment/OPENSHIFT_DEPLOY.md)).
+
 ## 2. Create the `unreserved` ClusterQueue
 
 This is the shared queue for work without a booking. It has zero quota of its own and borrows
 whatever nobody has reserved. It must cover CPU, memory and every GPU/MIG resource your nodes
-advertise; this generates it from the nodes:
+advertise, on every GPU flavor (with several models, repeat the `flavors[]` entry for each); this
+generates it from the nodes for one flavor:
 
 ```bash
 FLAVOR=gpu
