@@ -172,6 +172,13 @@ func AdminDeleteBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// External rows mirror pods outside Kueue: the kueue sync would recreate them.
+	var source string
+	if err := db.QueryRowContext(ctx, "SELECT source FROM bookings WHERE id = ?", id).Scan(&source); err == nil && source == database.SourceExternal {
+		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": "external_booking"})
+		return
+	}
+
 	result, err := db.ExecContext(ctx, "DELETE FROM bookings WHERE id = ?", id)
 	if err != nil {
 		HttpError(w, http.StatusInternalServerError, "database_error")

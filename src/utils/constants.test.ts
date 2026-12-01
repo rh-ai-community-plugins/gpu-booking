@@ -14,8 +14,49 @@ import {
   gpuModelSummary,
   getResourceColor,
   isSystemBooking,
+  blocksBooking,
+  maxAvailable,
   FALLBACK_GPU_RESOURCES,
 } from './constants';
+import type { Booking } from './constants';
+
+describe('maxAvailable', () => {
+  const gpu = { type: 'nvidia-l4/nvidia.com/gpu', count: 3 };
+  const row = (id: string, slotIndex: number, date: string, source: string): Booking =>
+    ({ id, resource: gpu.type, slotIndex, date, slotType: 'full', source }) as Booking;
+
+  it('is 0 when every unit is in use outside Kueue', () => {
+    const bookings = [0, 1, 2].map((i) => row(`e${i}`, i, '2026-12-02', 'external'));
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'])).toBe(0);
+  });
+
+  it('subtracts reserved and external units on the busiest date, not consumed ones', () => {
+    const bookings = [
+      row('r0', 0, '2026-12-02', 'reserved'),
+      row('c1', 1, '2026-12-02', 'consumed'),
+      row('e1', 1, '2026-12-03', 'external'),
+      row('e2', 2, '2026-12-03', 'external'),
+      row('x', 0, '2026-12-02', 'reserved'), // another resource below
+    ];
+    bookings[4] = { ...bookings[4], resource: 'other' };
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'])).toBe(2);
+    expect(maxAvailable(bookings, gpu, ['2026-12-02', '2026-12-03'])).toBe(1);
+  });
+
+  it('leaves out the booking being edited, and is 0 for an unknown resource', () => {
+    const bookings = [0, 1, 2].map((i) => row(`r${i}`, i, '2026-12-02', 'reserved'));
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'], 'r1')).toBe(1);
+    expect(maxAvailable(bookings, undefined, ['2026-12-02'])).toBe(0);
+  });
+});
+
+describe('blocksBooking', () => {
+  it('blocks reserved units and units in use outside Kueue, not consumed ones', () => {
+    expect(blocksBooking({ source: 'reserved' })).toBe(true);
+    expect(blocksBooking({ source: 'external' })).toBe(true);
+    expect(blocksBooking({ source: 'consumed' })).toBe(false);
+  });
+});
 
 describe('isSystemBooking', () => {
   it('returns true only for system bookings', () => {

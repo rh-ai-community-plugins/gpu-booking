@@ -36,6 +36,8 @@ Worked example with 8 total GPUs, alice reserves 1:
 | ClusterQueue `user-alice` | **1** |
 | Effective total | **8** |
 
+GPUs held by pods Kueue does not manage are taken off the cohort's GPU quota too (clamped at 0): with a model server holding 2 GPUs outside Kueue, the cohort above gets **5**. Their CPU and memory are not subtracted, and reservation queues are unchanged (an overlap is only logged). A count is applied once two syncs in a row see it, and the last one stays while pods cannot be listed. Known limits (mixed namespaces, flavors outside the cohort) are listed in [Kueue & Auto-Bookings](kueue).
+
 ## What a booking creates
 
 When a reservation becomes active, the sync applies three objects. For user `alice` booking 2 full GPUs:

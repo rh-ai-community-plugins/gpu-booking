@@ -8,13 +8,13 @@ You can book GPU resources directly from the calendar. You can book multiple res
 
 To book GPU resources, click **Reserve** on a free slot in the booking grid. The booking dialog opens with that day and one unit of that resource already filled in: pick the project, hours or more units if needed, then confirm.
 
-To book several days at once, select them in the calendar, then right-click and choose **Book GPU**.
+To book several days at once, select them in the calendar, then click **Book GPU** under the calendar.
 
 ![images/make-booking.png](images/make-booking.png)
 
 <div class="alert alert-info">
   <strong>Tip</strong>
-  <p>Select multiple dates first (Ctrl+click or Shift+click in the calendar), then right-click to open the dialog — the date range will be pre-filled from your selection.</p>
+  <p>Select multiple dates first (Ctrl+click or Shift+click in the calendar), then click **Book GPU** under the calendar: the dialog books the continuous range from the first to the last selected date.</p>
 </div>
 
 ### Booking dialog fields
@@ -37,7 +37,7 @@ The dialog shows a running total of GPU equivalents for your selection. A full G
 
 ### Availability
 
-Each resource type shows how many units are available across your selected date range. Only reserved bookings count against availability — consumed (Kueue) bookings are shown but can be overridden and do not block your booking.
+Each resource type shows how many units are available across your selected date range. Reserved bookings and GPUs **in use outside Kueue** count against availability — consumed (Kueue) bookings are shown but can be overridden and do not block your booking.
 
 ### Submitting
 
@@ -51,7 +51,7 @@ By default a booking reserves GPUs for **your own namespace** (`user-<username>`
 
 ### Choosing the project
 
-1. Open the booking dialog (click **Reserve** in the grid, or right-click a date and select **Book GPU**)
+1. Open the booking dialog (click **Reserve** in the grid, or **Book GPU** under the calendar)
 2. In **Book for**, pick the project. Your own namespace is selected by default
 3. Choose the date range, hours, and resources as usual
 4. Click **Book N resources for &lt;project&gt;**
@@ -192,6 +192,7 @@ If a booking operation fails, an error banner appears at the top of the page. Co
 | `slot_taken` | Another user reserved this slot while you were viewing the page. Refresh and try a different slot. |
 | `no_slots_available` | Not enough free units for the requested resource/date/hour combination. Reduce the count or try different dates. |
 | `consumed_booking` | You tried to cancel a Kueue auto-booking. Use the Override button instead, or contact an admin. |
+| `external_booking` | You tried to cancel a GPU in use outside Kueue. It frees up when the pod holding it stops. |
 | `admin_required` | You tried to create a system booking without admin permissions. |
 | `you are not an admin of namespace <name>` | You tried to book for a project you are not an administrator of. Ask a project or cluster admin to make the booking. |
 | `invalid_namespace` | The target project is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |

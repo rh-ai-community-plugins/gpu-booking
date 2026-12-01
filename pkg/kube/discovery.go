@@ -63,11 +63,18 @@ type DiscoveryResult struct {
 	// Provisional: some GPU nodes had a known model and others not, so the
 	// latter may sit in the wrong model for now.
 	Provisional bool `json:"-"`
+	// NodeFlavors maps each GPU node of a model group to its flavor; GPU
+	// nodes left out of every group are absent.
+	NodeFlavors map[string]string `json:"-"`
 }
 
 // lastFlavors holds the flavors of the last applied discovery, for
 // syncFlavors.
 var lastFlavors atomic.Pointer[[]DiscoveredFlavor]
+
+// lastNodeFlavors holds the node -> flavor map of the last applied
+// discovery, for the detection of GPUs in use outside Kueue.
+var lastNodeFlavors atomic.Pointer[map[string]string]
 
 func InitDiscovery() {
 	if !DiscoveryEnabled {
@@ -112,6 +119,8 @@ func ApplyDiscoveryResult(result *DiscoveryResult) {
 	})
 	flavors := result.Flavors
 	lastFlavors.Store(&flavors)
+	nodeFlavors := result.NodeFlavors
+	lastNodeFlavors.Store(&nodeFlavors)
 	discoveryApplied.Store(true)
 }
 
@@ -281,7 +290,7 @@ func discoverWith(nodes []discoveredNode, flavors []DiscoveredFlavor, mem *disco
 	}
 	models := map[string]bool{}
 
-	result := &DiscoveryResult{}
+	result := &DiscoveryResult{NodeFlavors: map[string]string{}}
 	var specs []database.GPUResourceSpec
 	for i, product := range products {
 		group := groups[product]
@@ -311,6 +320,9 @@ func discoverWith(nodes []discoveredNode, flavors []DiscoveredFlavor, mem *disco
 			}
 		}
 		f.Exists = existing[f.Name]
+		for _, n := range group {
+			result.NodeFlavors[n.Name] = f.Name
+		}
 		f.Tolerations = tolerationsFor(group)
 		f.CPU, f.Memory = computeNodeTotals(group)
 		result.Flavors = append(result.Flavors, f)

@@ -67,7 +67,7 @@ const AdminPage: React.FC = () => {
   const [discovering, setDiscovering] = React.useState(false);
   const [gpuResources, setGpuResources] = React.useState<GPUResource[]>(FALLBACK_GPU_RESOURCES);
   const [selectedResources, setSelectedResources] = React.useState<string[]>([]);
-  const [sourceFilter, setSourceFilter] = React.useState<'all' | 'reserved' | 'consumed'>('all');
+  const [sourceFilter, setSourceFilter] = React.useState<'all' | 'reserved' | 'consumed' | 'external'>('all');
   const [page, setPage] = React.useState(1);
   const [perPage, setPerPage] = React.useState(100);
 
@@ -318,7 +318,7 @@ const AdminPage: React.FC = () => {
           {/* Source filter */}
           <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginRight: '4px' }}>Source:</span>
-            {(['all', 'reserved', 'consumed'] as const).map((s) => (
+            {(['all', 'reserved', 'consumed', 'external'] as const).map((s) => (
               <Button
                 key={s}
                 variant={sourceFilter === s ? 'primary' : 'secondary'}
@@ -326,7 +326,7 @@ const AdminPage: React.FC = () => {
                 onClick={() => { setSourceFilter(s); setPage(1); }}
                 style={undefined}
               >
-                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : 'Consumed'}
+                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : s === 'consumed' ? 'Consumed' : 'Outside Kueue'}
               </Button>
             ))}
           </div>
@@ -389,13 +389,13 @@ const AdminPage: React.FC = () => {
                   <Td>{b.slotIndex}</Td>
                   <Td>{b.date}</Td>
                   <Td>
-                    <Label color={b.source === 'consumed' ? 'green' : 'red'} isCompact>
+                    <Label color={b.source === 'consumed' ? 'green' : b.source === 'external' ? 'orange' : 'red'} isCompact>
                       {b.source}
                     </Label>
                   </Td>
                   <Td style={{ fontSize: '12px' }}>{b.createdAt}</Td>
                   <Td>
-                    {confirmDeleteId === b.id ? (
+                    {b.source === 'external' ? null : confirmDeleteId === b.id ? (
                       <Split hasGutter>
                         <SplitItem>
                           <Button variant="danger" size="sm" onClick={() => handleDelete(b.id)}>

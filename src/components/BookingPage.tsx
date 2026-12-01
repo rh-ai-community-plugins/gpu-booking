@@ -58,11 +58,15 @@ const BookingPage: React.FC = () => {
   const [viewMonth, setViewMonth] = React.useState(now.getMonth());
   const [selectedDates, setSelectedDates] = React.useState<string[]>([todayStr()]);
 
-  // Initialize selected resource when config loads
+  // Keep the selection on known resource types: the fallback config is
+  // replaced by the backend's once it loads, with different type keys.
   React.useEffect(() => {
-    if (gpuResources.length > 0 && selectedResources.length === 0) {
-      setSelectedResources([gpuResources[0].type]);
-    }
+    if (gpuResources.length === 0) return;
+    setSelectedResources((prev) => {
+      const kept = prev.filter((t) => gpuResources.some((r) => r.type === t));
+      if (kept.length === prev.length && kept.length > 0) return prev;
+      return kept.length > 0 ? kept : [gpuResources[0].type];
+    });
   }, [gpuResources]);
 
   // Sync loading state from bookings hook
@@ -72,6 +76,9 @@ const BookingPage: React.FC = () => {
 
   const selectedResourceObjects = gpuResources.filter((r) => selectedResources.includes(r.type));
   const gridDates = React.useMemo(() => [...selectedDates].sort(), [selectedDates]);
+  // Selected dates the booking dialog can start from (past days are skipped;
+  // YYYY-MM-DD strings sort in date order).
+  const bookableDates = gridDates.filter((d) => d >= todayStr());
 
   // When resource selection changes while "My Bookings" is active, re-filter dates
   React.useEffect(() => {
@@ -366,6 +373,13 @@ const BookingPage: React.FC = () => {
                 : `${selectedDates.length} date${selectedDates.length > 1 ? 's' : ''} selected`}
               <span style={{ marginLeft: '4px', opacity: 0.7 }}>(Ctrl+click to multi-select, Shift+click for range)</span>
             </div>
+            <Button
+              variant="primary"
+              onClick={() => setShowBookingModal(true)}
+              isDisabled={bookableDates.length === 0}
+            >
+              Book GPU
+            </Button>
           </div>
 
           {gridDates.length === 0 ? (
@@ -433,8 +447,8 @@ const BookingPage: React.FC = () => {
         {(showBookingModal && (selectedDates.length > 0 || editBooking || reserveInit)) && (
           <BookingModal
             isOpen={showBookingModal}
-            startDate={editBooking?.date || reserveInit?.date || [...selectedDates].sort()[0]}
-            endDate={editBooking?.date || reserveInit?.date || [...selectedDates].sort()[selectedDates.length - 1]}
+            startDate={editBooking?.date || reserveInit?.date || bookableDates[0] || todayStr()}
+            endDate={editBooking?.date || reserveInit?.date || bookableDates[bookableDates.length - 1] || todayStr()}
             bookings={bookings}
             editBooking={editBooking || undefined}
             initialResources={reserveInit ? { [reserveInit.resource]: 1 } : undefined}

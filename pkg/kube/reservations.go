@@ -250,7 +250,11 @@ func SyncReservations() bool {
 
 	removeStaleReservations(queues, booked)
 
-	if err := applyCohortRemaining(holding, flavors); err != nil {
+	// Until the kueue sync has tried to count the GPUs in use outside Kueue,
+	// the Cohort keeps its quota (a restart must not hand them back).
+	if KueueSyncEnabled && DiscoveryEnabled && !externalAttempted.Load() {
+		warnOnce("reservation sync: waiting for the first kueue sync before updating the unreserved Cohort")
+	} else if err := applyCohortRemaining(holding, flavors); err != nil {
 		slog.Error("reservation sync: failed to update cohort", "error", err)
 	}
 
@@ -751,7 +755,8 @@ func applyUserReservation(res userReservation, exists map[string]bool) error {
 }
 
 // applyCohortRemaining sets the `unreserved` Cohort's quota: per existing
-// flavor (exists; nil: all), its capacity minus the reservations on it.
+// flavor (exists; nil: all), its capacity minus the reservations on it and
+// the GPUs in use outside Kueue (last kueue sync).
 func applyCohortRemaining(reservations []userReservation, exists map[string]bool) error {
 	cfg := database.GetGPUConfig()
 	flavors := flavorList(cfg, exists)
@@ -765,6 +770,11 @@ func applyCohortRemaining(reservations []userReservation, exists map[string]bool
 		}
 		return n
 	})
+	var ext map[string]int
+	if p := externalUsage.Load(); p != nil {
+		ext = *p
+	}
+	external := unitsByFlavor(cfg, func(spec database.GPUResourceSpec) int { return ext[spec.Type] })
 	cohort := map[string]any{
 		"apiVersion": "kueue.x-k8s.io/v1beta1",
 		"kind":       "Cohort",
@@ -791,6 +801,10 @@ func applyCohortRemaining(reservations []userReservation, exists map[string]bool
 					warnOnce("reservation sync: reservations exceed a flavor's capacity; its cohort quota is clamped to 0", "flavor", flavor, "resource", r)
 					n = 0
 				}
+				// ponytail: only the GPUs of pods outside Kueue are taken off;
+				// their CPU and memory still count as free. Subtract them too
+				// if borrowers get admitted onto nodes those pods fill.
+				n = max(0, n-external[flavor][r])
 				return strconv.Itoa(n) + unit
 			}),
 		},

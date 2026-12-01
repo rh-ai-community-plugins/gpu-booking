@@ -16,7 +16,7 @@ Yes. Weekend dates are shown with a lighter background in the calendar but are f
 
 ### Can I book specific hours instead of a full day?
 
-Yes. Open the booking dialog (click **Reserve** in the grid, or right-click a date and select **Book GPU**) and adjust the start and end hours. Hours are shown in your local timezone; they are converted to UTC for storage. The default is full day.
+Yes. Open the booking dialog (click **Reserve** in the grid, or **Book GPU** under the calendar) and adjust the start and end hours. Hours are shown in your local timezone; they are converted to UTC for storage. The default is full day.
 
 ### Can I book multiple resource types at once?
 

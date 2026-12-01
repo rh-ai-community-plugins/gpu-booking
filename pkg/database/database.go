@@ -221,7 +221,8 @@ func (c *GPUConfig) FlavorCapacity(flavor string) (cpu, memGi int) {
 const (
 	// Booking sources
 	SourceReserved = "reserved"
-	SourceConsumed = "consumed"
+	SourceConsumed = "consumed" // Kueue usage, written by the kueue sync; a reservation can override it
+	SourceExternal = "external" // GPUs held by pods Kueue does not manage, written by the kueue sync; not bookable
 
 	// Slot types
 	SlotTypeFull = "full"

@@ -57,6 +57,27 @@ Worked example — 8 total GPUs, alice reserves 1:
 | ClusterQueue `user-alice` | **1** (protected) |
 | **Effective total** | **8** ✔ |
 
+### GPUs in use outside Kueue
+
+Pods Kueue does not manage can hold GPUs on the same nodes. The kueue sync counts them per
+flavor (pod GPU requests on that model's nodes beyond each namespace's LocalQueue usage), and
+the reservation sync takes them off the Cohort's GPU quota too, clamped at 0. In the example
+above, with a model server holding 2 GPUs outside Kueue, the Cohort gets **5**. Their CPU and
+memory are not subtracted, and reservation queues are left alone: a reservation overlapping
+such GPUs is an over-commit that is only logged.
+
+- A count is published once two syncs in a row see it (the lower of the last two counts), so a
+  LocalQueue status lagging its pods does not show up; when the pods cannot be listed, the last
+  published count stays. After a restart, the Cohort is not updated until the first kueue sync
+  has tried to count.
+- Known limit: a namespace that runs both Kueue workloads and unmanaged pods can hide unmanaged
+  GPUs while its Kueue reservation is larger than its live pods.
+- Known limit: Kueue workloads admitted on a flavor that maps to no GPU model of the plugin
+  (e.g. a flavor outside the `unreserved` Cohort without node labels) are not subtracted, so
+  their pods count as external.
+- A reservation is Kueue quota only: a reservation holder's own unmanaged pod shows both as the
+  reserved unit and as an external one.
+
 ---
 
 ## Building blocks

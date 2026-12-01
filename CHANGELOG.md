@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- GPUs held by pods Kueue does not manage (model servers, unmanaged namespaces, other teams'
+  workloads) show in the grid as **in use outside Kueue** (`source: "external"`) and are not
+  bookable: bookings skip them, cancelling returns `external_booking`. The kueue sync finds them
+  from the pods on the GPU nodes (their GPU requests beyond the namespace's Kueue usage) and
+  takes them off the `unreserved` Cohort's GPU quota. A count shows once two syncs in a row
+  see it, and stays while pods cannot be listed. The backend now needs `list` on pods (chart
+  RBAC updated).
 - One bookable resource per GPU model: GPU discovery groups nodes by `nvidia.com/gpu.product`
   and gives each model (and its MIG profiles) its own Kueue ResourceFlavor. It reuses a flavor
   selecting exactly that model's nodes, else creates one named after the model (`nvidia-l40s`)
@@ -46,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Clicking a date shows its booking grid, and a **Book GPU** button under the calendar opens the
+  booking dialog for the selected dates (right-click still works).
 - The **Reserve** and **Override** buttons in the booking grid open the booking dialog, prefilled
   with that day and one unit of that resource, instead of booking at once for your own
   namespace; the clicked unit is booked first (`preferredSlots` in `POST /api/bookings/bulk`).
@@ -101,6 +110,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The booking grid below the calendar (who booked what, Edit/Cancel, Reserve/Override) was hidden
+  on clusters whose GPU types are keyed per model: the page kept the fallback type selected.
+- Kueue auto-booking IDs no longer collide between GPU models or MIG sizes in one namespace
+  (`kueue_<namespace>_<type>_s<slot>_<date>`); existing auto-bookings are renamed on the next
+  sync.
 - Mixed GPU models (e.g. L40S, L4 and T4 nodes, all advertising `nvidia.com/gpu`) were summed
   into one bookable resource named after one model, and a booking could run on any of them.
 - Expired or cancelled reservations now actually evict their running workloads. The drain used to

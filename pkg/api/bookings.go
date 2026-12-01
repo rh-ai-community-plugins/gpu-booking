@@ -286,7 +286,7 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&cID, &cSource); err != nil {
 			continue
 		}
-		if cSource == database.SourceReserved {
+		if cSource == database.SourceReserved || cSource == database.SourceExternal {
 			hasReservedConflict = true
 		}
 		conflictIDs = append(conflictIDs, cID)
@@ -389,8 +389,8 @@ func DeleteBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if source == database.SourceConsumed {
-		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": "consumed_booking"})
+	if source == database.SourceConsumed || source == database.SourceExternal {
+		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": source + "_booking"})
 		return
 	}
 
@@ -451,8 +451,8 @@ func BulkCancelHandler(w http.ResponseWriter, r *http.Request) {
 			errors = append(errors, fmt.Sprintf("%s: database_error", id))
 			continue
 		}
-		if source == database.SourceConsumed {
-			errors = append(errors, fmt.Sprintf("%s: consumed_booking", id))
+		if source == database.SourceConsumed || source == database.SourceExternal {
+			errors = append(errors, fmt.Sprintf("%s: %s_booking", id, source))
 			continue
 		}
 		if !canManageBooking(ctx, user, owner, createdBy, nsAdminCache) {
@@ -661,7 +661,8 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 				info = &slotInfo{reserved: map[int]bool{}, consumedIDs: map[int]string{}}
 				slotMap[key] = info
 			}
-			if src == database.SourceReserved {
+			// External rows (GPUs in use outside Kueue) are never evicted.
+			if src == database.SourceReserved || src == database.SourceExternal {
 				info.reserved[idx] = true
 			} else {
 				info.consumedIDs[idx] = bid

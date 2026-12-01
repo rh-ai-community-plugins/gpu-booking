@@ -966,3 +966,131 @@ func TestBulkBookingHandlerRejectsDatesOutsideWindow(t *testing.T) {
 		}
 	}
 }
+
+// insertExternal adds an external row: a GPU in use by a pod outside Kueue.
+func insertExternal(t *testing.T, slot int, date string) string {
+	t.Helper()
+	id := fmt.Sprintf("external_serving_nvidia.com~gpu_s%d_%s", slot, date)
+	if _, err := database.DB().Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id, "serving-owner", "", "nvidia.com/gpu", slot, date, "full", "now", database.SourceExternal, "", 0, 24, 0, database.BookingTypeUser,
+	); err != nil {
+		t.Fatalf("insert external: %v", err)
+	}
+	return id
+}
+
+func externalExists(t *testing.T, id string) bool {
+	t.Helper()
+	var n int
+	database.DB().QueryRow("SELECT COUNT(*) FROM bookings WHERE id = ? AND source = ?", id, database.SourceExternal).Scan(&n)
+	return n == 1
+}
+
+func TestCreateBookingExternalSlotTaken(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	id := insertExternal(t, 0, date)
+
+	body := `{"resource":"nvidia.com/gpu","slotIndex":0,"date":"` + date + `","slotType":"full"}`
+	w := httptest.NewRecorder()
+	CreateBooking(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "slot_taken") {
+		t.Fatalf("status = %d, body = %s; want 409 slot_taken", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row evicted")
+	}
+}
+
+func TestBulkBookingHandlerSkipsExternal(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	id := insertExternal(t, 0, date)
+
+	// The clicked unit (preferred) is the external one: the next unit is booked.
+	body := `{"resources":{"nvidia.com/gpu":1},"preferredSlots":{"nvidia.com/gpu":0},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Bookings []database.Booking `json:"bookings"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Bookings) != 1 || resp.Bookings[0].SlotIndex != 1 {
+		t.Errorf("bookings = %+v, want one on unit 1", resp.Bookings)
+	}
+	if !externalExists(t, id) {
+		t.Error("external row evicted")
+	}
+}
+
+func TestBulkBookingHandlerExternalFillsAll(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	for i := range 8 {
+		insertExternal(t, i, date)
+	}
+
+	body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusConflict)
+	}
+}
+
+func TestDeleteBookingExternalForbidden(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	DeleteBooking(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/bookings?id="+id, nil), testUser()))
+
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "external_booking") {
+		t.Errorf("status = %d, body = %s; want 403 external_booking", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}
+
+func TestBulkCancelHandlerExternalBooking(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	BulkCancelHandler(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/bookings/bulk/cancel", strings.NewReader(`{"ids":["`+id+`"]}`)), testUser()))
+
+	var resp struct {
+		Deleted []string `json:"deleted"`
+		Errors  []string `json:"errors"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Deleted) != 0 || len(resp.Errors) != 1 || !strings.HasSuffix(resp.Errors[0], ": external_booking") {
+		t.Errorf("resp = %+v, want one external_booking error", resp)
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}
+
+func TestAdminDeleteBookingExternalRefused(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	AdminDeleteBooking(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/admin/bookings?id="+id, nil), testAdmin()))
+
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "external_booking") {
+		t.Errorf("status = %d, body = %s; want 403 external_booking", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}

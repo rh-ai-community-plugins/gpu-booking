@@ -31,6 +31,7 @@ The chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding automatic
 | `kueue.x-k8s.io` | `workloads`, `resourceflavors` | `list` |
 | `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, patch, delete` |
 | core | `nodes` | `list` |
+| core | `pods` | `list` |
 | core | `namespaces` | `get` |
 
 Cluster-scoped is inherent here: ClusterQueues, Cohorts and ResourceFlavors are cluster-scoped objects, and GPU discovery reads all nodes. `create` (not just patch) is required because the reservation sync uses server-side apply.

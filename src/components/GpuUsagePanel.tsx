@@ -7,12 +7,40 @@ import {
   FREE_COLOR,
   CONSUMED_COLOR,
   RESERVED_COLOR,
+  EXTERNAL_COLOR,
+  EXTERNAL_SOURCE,
 } from '../utils/constants';
 
 interface GpuUsagePanelProps {
   bookings: Booking[];
   resources: GPUResource[];
   selectedDate?: string;
+}
+
+const STATE_COLOR: Record<string, string> = {
+  reserved: RESERVED_COLOR,
+  [EXTERNAL_SOURCE]: EXTERNAL_COLOR,
+  consumed: CONSUMED_COLOR,
+};
+
+const STATE_LABEL: Record<string, string> = {
+  reserved: 'booked',
+  [EXTERNAL_SOURCE]: 'in use (outside Kueue)',
+  consumed: 'in use (Kueue)',
+};
+
+// The bookings that decide a unit's state: reserved ones, else those outside Kueue, else
+// consumed ones (a reservation evicts consumed rows; external ones overlap it only on over-commit).
+function unitState(unitBookings: Booking[]): { source: string; top: Booking[] } {
+  for (const source of ['reserved', EXTERNAL_SOURCE, 'consumed']) {
+    const top = unitBookings.filter((b) => b.source === source);
+    if (top.length > 0) return { source, top };
+  }
+  return { source: '', top: [] };
+}
+
+function ownerLine(b: Booking): string {
+  return b.source === EXTERNAL_SOURCE && b.description ? `${b.user} (namespace ${b.description})` : b.user;
 }
 
 function localDateStr(): string {
@@ -84,6 +112,7 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
           </div>
           <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
             <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> Consumed</span>
+            <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> Outside Kueue</span>
             <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> Reserved</span>
             <span><span style={{ color: FREE_COLOR }}>&#9679;</span> Free</span>
           </div>
@@ -120,19 +149,18 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                     const unitBookings = bookings.filter(
                       (b) => b.resource === resource.type && displayDates.includes(b.date) && b.slotIndex === unitIdx,
                     );
-                    const hasReserved = unitBookings.some((b) => b.source === 'reserved');
-                    const hasConsumed = unitBookings.some((b) => b.source === 'consumed');
-                    const color = hasReserved ? RESERVED_COLOR : hasConsumed ? CONSUMED_COLOR : FREE_COLOR;
-                    const userName = unitBookings.length > 0 ? unitBookings[0].user : '';
+                    const { source, top } = unitState(unitBookings);
+                    const color = STATE_COLOR[source] ?? FREE_COLOR;
+                    const userName = top.length > 0 ? top[0].user : '';
 
                     return (
                       <Tooltip
                         key={unitIdx}
                         content={
                           <div>
-                            Unit {unitIdx + 1}: {unitBookings.length > 0 ? `booked` : 'free'}
-                            {unitBookings.map((b) => (
-                              <div key={b.id}>{b.user} ({b.source})</div>
+                            Unit {unitIdx + 1}: {STATE_LABEL[source] ?? 'free'}
+                            {top.map((b) => (
+                              <div key={b.id}>{ownerLine(b)} ({b.date})</div>
                             ))}
                           </div>
                         }
@@ -167,27 +195,19 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                         displayDates.includes(b.date) &&
                         b.slotIndex === unitIdx,
                     );
-                    const hasReserved = unitBookings.some((b) => b.source === 'reserved');
-                    const hasConsumed = unitBookings.some((b) => b.source === 'consumed');
-                    let bgColor = FREE_COLOR;
-                    let opacity = 0.4;
-                    if (hasReserved) {
-                      bgColor = RESERVED_COLOR;
-                      opacity = 1;
-                    } else if (hasConsumed) {
-                      bgColor = CONSUMED_COLOR;
-                      opacity = 1;
-                    }
+                    const { source, top } = unitState(unitBookings);
+                    const bgColor = STATE_COLOR[source] ?? FREE_COLOR;
+                    const opacity = source ? 1 : 0.4;
 
                     return (
                       <Tooltip
                         key={unitIdx}
                         content={
                           <div>
-                            Unit {unitIdx + 1}: {unitBookings.length > 0 ? `${unitBookings.length} slot(s) booked` : 'free'}
-                            {unitBookings.map((b) => (
+                            Unit {unitIdx + 1}: {STATE_LABEL[source] ?? 'free'}
+                            {top.map((b) => (
                               <div key={b.id}>
-                                {b.user} ({b.slotType}) {b.source === 'consumed' ? '\u26A1' : ''}
+                                {ownerLine(b)} ({b.date}) {b.source === 'consumed' ? '\u26A1' : ''}
                               </div>
                             ))}
                           </div>

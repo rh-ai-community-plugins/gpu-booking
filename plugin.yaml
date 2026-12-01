@@ -64,6 +64,7 @@ remote:
 #   - Kueue ResourceFlavors: get, list, create (baseline flavor if missing)
 #   - OpenDataHub HardwareProfiles: get, list, create, patch, delete
 #   - core nodes: list (GPU discovery)
+#   - core pods: list (GPUs in use outside Kueue, by the kueue sync)
 #   - core namespaces: get, patch (add Kueue/dashboard labels; limited by the
 #     chart's namespace-guard ValidatingAdmissionPolicy)
 rbac:
@@ -76,6 +77,7 @@ rbac:
     - "kueue.x-k8s.io/resourceflavors: get, list, create"
     - "infrastructure.opendatahub.io/hardwareprofiles: get, list, create, patch, delete"
     - "core/nodes: list"
+    - "core/pods: list"
     - "core/namespaces: get, patch"
   cluster_roles: true
 

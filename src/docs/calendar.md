@@ -27,9 +27,9 @@ Each day shows a small badge with the GPU equivalent usage for that day across a
 
 Selected dates are highlighted with a red ring. The booking grid below shows only the selected dates.
 
-### Right-click context menu
+### Booking the selected dates
 
-Right-click on any bookable date to open a context menu with the **Book GPU** option. This opens the booking modal pre-filled with your selected date range.
+Click **Book GPU** under the calendar to open the booking dialog pre-filled with your selected date range (past dates are skipped). Right-clicking a date and choosing **Book GPU** does the same.
 
 ### Weekend dates
 

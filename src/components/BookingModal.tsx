@@ -25,6 +25,8 @@ import {
   GPUResource,
   HOUR_OPTIONS,
   formatHour,
+  getDateRange,
+  maxAvailable,
   getUtcOffsetHours,
 } from '../utils/constants';
 
@@ -112,10 +114,21 @@ const BookingModal: React.FC<BookingModalProps> = ({
 
   const utcOffset = getUtcOffsetHours(start);
 
-  const adjustCount = (type: string, delta: number) => {
+  const dates = getDateRange(start, end);
+  const getMaxAvailable = (resourceType: string): number =>
+    maxAvailable(bookings, gpuResources.find((r) => r.type === resourceType), dates, editBooking?.id);
+
+  // The requested counts, capped at what is available (a clicked unit or a changed date range
+  // can leave more than that in the state).
+  const requested: Record<string, number> = {};
+  for (const [type, count] of Object.entries(resources)) {
+    const n = Math.min(count, getMaxAvailable(type));
+    if (n > 0) requested[type] = n;
+  }
+
+  const setCount = (type: string, value: number) => {
+    const next = Math.max(0, Math.min(getMaxAvailable(type), value));
     setResources((prev) => {
-      const current = prev[type] || 0;
-      const next = Math.max(0, current + delta);
       if (next === 0) {
         const { [type]: _, ...rest } = prev;
         return rest;
@@ -124,28 +137,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
     });
   };
 
-  const getMaxAvailable = (resourceType: string): number => {
-    const gpu = gpuResources.find((r) => r.type === resourceType);
-    if (!gpu) return 0;
-    const [sy, sm, sd] = start.split('-').map(Number);
-    const [ey, em, ed] = end.split('-').map(Number);
-    const startD = new Date(sy, sm - 1, sd);
-    const endD = new Date(ey, em - 1, ed);
-    let minAvail = gpu.count;
-    for (const d = new Date(startD); d <= endD; d.setDate(d.getDate() + 1)) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      const dateStr = `${y}-${m}-${day}`;
-      const reservedCount = bookings.filter(
-        (b) => b.resource === resourceType && b.date === dateStr && b.slotType === 'full' && b.source === 'reserved',
-      ).length;
-      minAvail = Math.min(minAvail, gpu.count - reservedCount);
-    }
-    return Math.max(0, minAvail);
-  };
-
-  const totalResources = Object.values(resources).reduce((s, c) => s + c, 0);
+  const totalResources = Object.values(requested).reduce((s, c) => s + c, 0);
   const isFullDay = startHourLocal === 0 && endHourLocal === 24;
   const startHourUtc = ((startHourLocal - utcOffset) % 24 + 24) % 24;
   const endHourUtc = endHourLocal === 24 ? 24 : ((endHourLocal - utcOffset) % 24 + 24) % 24;
@@ -153,7 +145,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
   const gpuEquivMap: Record<string, number> = {};
   for (const r of gpuResources) gpuEquivMap[r.type] = r.gpuEquivalent;
 
-  const gpuEquivTotal = Object.entries(resources).reduce(
+  const gpuEquivTotal = Object.entries(requested).reduce(
     (sum, [type, count]) => sum + count * (gpuEquivMap[type] || 0),
     0,
   );
@@ -164,7 +156,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
     setError(null);
     try {
       await onSubmit(
-        resources,
+        requested,
         start,
         end,
         description,
@@ -306,7 +298,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
 
           <FormGroup label="Resources" fieldId="resources">
             {gpuResources.map((r) => {
-              const count = resources[r.type] || 0;
+              const count = requested[r.type] || 0;
               const maxAvail = getMaxAvailable(r.type);
               const equiv = r.gpuEquivalent;
 
@@ -335,21 +327,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
                     value={count}
                     min={0}
                     max={maxAvail}
-                    onMinus={() => adjustCount(r.type, -1)}
-                    onPlus={() => adjustCount(r.type, 1)}
+                    onMinus={() => setCount(r.type, count - 1)}
+                    onPlus={() => setCount(r.type, count + 1)}
                     onChange={(e) => {
                       const val = Number((e.target as HTMLInputElement).value);
-                      if (!isNaN(val)) {
-                        const clamped = Math.max(0, Math.min(maxAvail, val));
-                        setResources((prev) => {
-                          if (clamped === 0) {
-                            const { [r.type]: _, ...rest } = prev;
-                            return rest;
-                          }
-                          return { ...prev, [r.type]: clamped };
-                        });
-                      }
+                      if (!isNaN(val)) setCount(r.type, val);
                     }}
+                    plusBtnProps={{ isDisabled: count >= maxAvail }}
                     minusBtnAriaLabel="Decrease"
                     plusBtnAriaLabel="Increase"
                     inputAriaLabel={`${r.name} count`}

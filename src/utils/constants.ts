@@ -32,6 +32,39 @@ export function isSystemBooking(b: Booking): boolean {
   return b.bookingType === 'system';
 }
 
+/** Source of the rows the backend writes for GPUs held by pods Kueue does not manage. */
+export const EXTERNAL_SOURCE = 'external';
+
+export const EXTERNAL_TITLE =
+  'A pod not managed by Kueue holds this GPU. It cannot be booked until the pod stops.';
+
+/** A unit that cannot be booked: reserved, or in use outside Kueue. Consumed units can be overridden. */
+export function blocksBooking(b: Pick<Booking, 'source'>): boolean {
+  return b.source === 'reserved' || b.source === EXTERNAL_SOURCE;
+}
+
+/**
+ * Units of a resource bookable on every one of the dates: its count minus the units blocked
+ * (reserved or in use outside Kueue) on the busiest date. excludeId leaves out the booking
+ * being edited.
+ */
+export function maxAvailable(
+  bookings: Booking[],
+  resource: Pick<GPUResource, 'type' | 'count'> | undefined,
+  dates: string[],
+  excludeId?: string,
+): number {
+  if (!resource) return 0;
+  let min = resource.count;
+  for (const date of dates) {
+    const blocked = bookings.filter(
+      (b) => b.resource === resource.type && b.date === date && b.slotType === 'full' && b.id !== excludeId && blocksBooking(b),
+    ).length;
+    min = Math.min(min, resource.count - blocked);
+  }
+  return Math.max(0, min);
+}
+
 export const FALLBACK_GPU_RESOURCES: GPUResource[] = [
   { name: 'Full GPU', type: 'nvidia.com/gpu', count: 8, share: 1.0, gpuEquivalent: 1.0 },
 ];
@@ -90,6 +123,7 @@ export const RESOURCE_COLORS = KNOWN_RESOURCE_COLORS;
 export const FREE_COLOR = '#6A6E73';
 export const CONSUMED_COLOR = '#4CB140';
 export const RESERVED_COLOR = '#EE0000';
+export const EXTERNAL_COLOR = '#EC7A08';
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',

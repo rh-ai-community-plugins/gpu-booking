@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { Button, Label } from '@patternfly/react-core';
 import { Td } from '@patternfly/react-table';
-import { Booking, formatHour, isSystemBooking } from '../utils/constants';
+import { Booking, EXTERNAL_SOURCE, EXTERNAL_TITLE, formatHour, isSystemBooking } from '../utils/constants';
 
 interface BookingCellProps {
   booking: Booking | undefined;
@@ -64,7 +64,17 @@ const BookingCell: React.FC<BookingCellProps> = ({
     </div>
   );
 
+  const external = booking.source === EXTERNAL_SOURCE;
+
   const renderActions = () => {
+    if (external) {
+      return (
+        <div style={{ fontSize: '11px', color: 'var(--pf-t--global--color--status--warning--default)', fontWeight: 500 }}>
+          {'\u26D4'} in use outside Kueue
+        </div>
+      );
+    }
+
     if (past) {
       return (
         <span style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
@@ -130,7 +140,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
 
   return (
     <Td style={{ textAlign: 'center', opacity: past ? 0.7 : 1 }}>
-      <div title={booking.description || undefined}>
+      <div title={external ? `${EXTERNAL_TITLE} Namespace: ${booking.description}` : booking.description || undefined}>
         <div style={{ fontSize: '13px', fontWeight: 500 }}>
           {booking.user}
           {isSystemBooking(booking) && (

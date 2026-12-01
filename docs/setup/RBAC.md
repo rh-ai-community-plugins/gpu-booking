@@ -48,6 +48,7 @@ The Helm chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding
 | `kueue.x-k8s.io` | `resourceflavors` | `get, list, create` | Resolve the flavor used in quotas; create it if missing (`kueue.manageBaseline`) |
 | `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, create, patch, delete` | `reserved-*` profiles for workbench launches |
 | `""` (core) | `nodes` | `list` | GPU/MIG discovery from node allocatable |
+| `""` (core) | `pods` | `list` | GPUs held by pods outside Kueue: shown as not bookable, taken off the `unreserved` cohort (listed per GPU node) |
 | `""` (core) | `namespaces` | `get, patch` | Check namespaces exist; read the owner label; add the Kueue/dashboard labels (`userNamespaces.provision`) |
 
 Notes:
@@ -58,6 +59,10 @@ Notes:
 - **`patch` on namespaces is limited by a ValidatingAdmissionPolicy** shipped with the chart
   (`bff.namespaceGuard.enabled`): the backend may only add the `kueue.openshift.io/managed` and
   `opendatahub.io/dashboard` labels; any other label or annotation change is denied.
+- **`list` on pods is cluster-wide and exposes full pod specs** (environment variables included)
+  to the backend's ServiceAccount, although the backend only lists the pods of GPU nodes and
+  reads their GPU requests. Drop the rule if that is not acceptable: GPUs in use outside Kueue
+  are then not detected (a warning is logged each sync).
 - **Missing user namespaces are created with the user's own token** (an OpenShift
   `ProjectRequest`), not the ServiceAccount's, so your self-provisioning policy decides.
 - **Cluster-scoped is inherent**: ClusterQueues, Cohorts and ResourceFlavors are cluster-scoped

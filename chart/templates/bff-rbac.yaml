@@ -10,6 +10,7 @@
 #     ResourceFlavors) for GPU quota reservations
 #   - OpenDataHub HardwareProfile management for reserved profiles
 #   - Node listing (GPU discovery); Namespace lookup and labeling (provisioning)
+#   - Pod listing (GPUs in use outside Kueue)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -55,6 +56,11 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "patch"]
+  # Kueue sync: GPUs requested by pods on the GPU nodes, to show those held
+  # outside Kueue as not bookable
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

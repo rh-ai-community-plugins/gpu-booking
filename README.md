@@ -78,8 +78,12 @@ To test a pull request on a cluster, add the `push-images` label to it: CI pushe
 
 ```bash
 helm upgrade --install gpu-booking chart/ --namespace cp-gpu-booking --create-namespace \
-  --set image.tag=pr-<number> --set bff.image.tag=pr-<number>
+  --set image.tag=pr-<number> --set bff.image.tag=pr-<number> \
+  --set image.pullPolicy=Always --set bff.image.pullPolicy=Always
 ```
+
+`pr-<number>` is overwritten on each push, hence `Always`. After a new push, pull it with
+`oc rollout restart deploy/gpu-booking deploy/gpu-booking-bff -n cp-gpu-booking`.
 
 To cut a release:
 

@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
@@ -67,6 +70,29 @@ type resourceUsage struct {
 	User      string
 	Resource  string
 	Count     int
+	// Source is the kind of row written: database.SourceConsumed (Kueue
+	// usage, the default when empty) or database.SourceExternal.
+	Source string
+}
+
+// nsType keys GPU units by namespace and bookable type (spec Type).
+type nsType struct{ ns, typ string }
+
+// externalUsage holds, per bookable type, the GPUs in use outside Kueue that
+// the kueue sync publishes; applyCohortRemaining takes them off the
+// `unreserved` Cohort. Replaced whole, never mutated; nil until known.
+var externalUsage atomic.Pointer[map[string]int]
+
+// externalAttempted is set once the first kueue sync has tried to count the
+// GPUs in use outside Kueue. Until then the reservation sync leaves the
+// Cohort alone, so a restart does not hand those GPUs back to borrowers.
+var externalAttempted atomic.Bool
+
+// external is the kueue sync's memory of the GPUs in use outside Kueue,
+// per namespace and type. Only kueueSync uses it (a single goroutine).
+var external struct {
+	last      map[nsType]int // the last count
+	published map[nsType]int // what the rows and the Cohort show; nil until a count succeeds
 }
 
 var (
@@ -252,14 +278,30 @@ func kueueSyncLoop() {
 }
 
 func kueueSync() error {
+	defer func() {
+		if !externalAttempted.Swap(true) {
+			TriggerSyncReservations() // the Cohort waited for this attempt
+		}
+	}()
 	queues, err := listLocalQueues()
 	if err != nil {
 		return fmt.Errorf("listing local queues: %w", err)
 	}
 
-	type nsResKey struct{ ns, resource string }
-	aggregated := map[nsResKey]int{}
+	aggregated := map[nsType]int{}
 	nsCache := map[string]string{}
+	owner := func(ns string) string {
+		if user, ok := nsCache[ns]; ok {
+			return user
+		}
+		user, err := getNamespaceRequester(ns)
+		if err != nil {
+			slog.Warn("kueue sync: cannot get requester for namespace", "namespace", ns, "error", err)
+			user = ns
+		}
+		nsCache[ns] = user
+		return user
+	}
 
 	for _, q := range queues.Items {
 		if q.Status.ReservingWorkloads == 0 && q.Status.AdmittedWorkloads == 0 {
@@ -285,17 +327,7 @@ func kueueSync() error {
 					continue
 				}
 
-				key := nsResKey{q.Metadata.Namespace, spec.Type}
-				aggregated[key] += count
-
-				if _, ok := nsCache[q.Metadata.Namespace]; !ok {
-					user, err := getNamespaceRequester(q.Metadata.Namespace)
-					if err != nil {
-						slog.Warn("kueue sync: cannot get requester for namespace", "namespace", q.Metadata.Namespace, "error", err)
-						user = q.Metadata.Namespace
-					}
-					nsCache[q.Metadata.Namespace] = user
-				}
+				aggregated[nsType{q.Metadata.Namespace, spec.Type}] += count
 			}
 		}
 	}
@@ -304,14 +336,177 @@ func kueueSync() error {
 	for key, count := range aggregated {
 		usages = append(usages, resourceUsage{
 			Namespace: key.ns,
-			User:      nsCache[key.ns],
-			Resource:  key.resource,
+			User:      owner(key.ns),
+			Resource:  key.typ,
 			Count:     count,
 		})
 	}
 
-	dates := getBookingDates()
-	return syncBookings(usages, dates)
+	// GPUs in use outside Kueue. When they cannot be counted, the last
+	// published count stays (rows and Cohort); before any count, the
+	// existing external rows are left alone.
+	if counted, ok := countExternalGPUs(aggregated); ok {
+		published := counted
+		if external.last != nil {
+			// The lower of the last two counts: a LocalQueue status that
+			// lags its pods, or a pod list racing a workload start, shows
+			// for one count only.
+			published = map[nsType]int{}
+			for key, n := range counted {
+				if m := min(n, external.last[key]); m > 0 {
+					published[key] = m
+				}
+			}
+		}
+		external.last, external.published = counted, published
+		totals := map[string]int{}
+		for key, n := range published {
+			totals[key.typ] += n
+		}
+		if old := externalUsage.Swap(&totals); old == nil || !maps.Equal(*old, totals) {
+			TriggerSyncReservations() // the Cohort quota depends on it
+		}
+	}
+	for key, n := range external.published {
+		usages = append(usages, resourceUsage{Namespace: key.ns, User: owner(key.ns), Resource: key.typ, Count: n, Source: database.SourceExternal})
+	}
+
+	// Without discovery nothing can ever be counted: let the old rows go.
+	return syncRows(usages, getBookingDates(), external.published == nil && DiscoveryEnabled)
+}
+
+// countExternalGPUs counts, per namespace and type, the GPUs requested by the
+// pods on the GPU nodes beyond the namespace's Kueue usage (kueueUsage). No
+// pod label marks Kueue-managed pods across all job integrations and Kueue
+// versions, so the LocalQueue usage is subtracted instead. ok is false when
+// the pods could not be listed or no discovery is applied yet.
+func countExternalGPUs(kueueUsage map[nsType]int) (counts map[nsType]int, ok bool) {
+	nodeFlavors := lastNodeFlavors.Load()
+	if nodeFlavors == nil {
+		return nil, false
+	}
+	requested, err := podGPURequests(*nodeFlavors)
+	if err != nil {
+		slog.Warn("kueue sync: cannot list pods on the GPU nodes; keeping the last count of GPUs in use outside Kueue", "error", err)
+		return nil, false
+	}
+	counts = map[nsType]int{}
+	for key, n := range requested {
+		if n -= kueueUsage[key]; n > 0 {
+			counts[key] = n
+		}
+	}
+	return counts, true
+}
+
+// k8sPod holds the fields of a pod the external GPU detection reads.
+type k8sPod struct {
+	Metadata struct {
+		Namespace         string `json:"namespace"`
+		DeletionTimestamp string `json:"deletionTimestamp"`
+	} `json:"metadata"`
+	Spec struct {
+		NodeName       string         `json:"nodeName"`
+		Containers     []k8sContainer `json:"containers"`
+		InitContainers []k8sContainer `json:"initContainers"`
+	} `json:"spec"`
+	Status struct {
+		Phase string `json:"phase"`
+	} `json:"status"`
+}
+
+type k8sContainer struct {
+	RestartPolicy string `json:"restartPolicy"`
+	Resources     struct {
+		Requests map[string]string `json:"requests"`
+		Limits   map[string]string `json:"limits"`
+	} `json:"resources"`
+}
+
+// request is the container's request of an extended resource (requests and
+// limits are equal for those; the limit stands in when no request is set).
+func (c k8sContainer) request(resource string) int {
+	if v, ok := c.Resources.Requests[resource]; ok {
+		return parseResourceCount(v)
+	}
+	return parseResourceCount(c.Resources.Limits[resource])
+}
+
+// podRequest is the pod's effective request of a resource, as the scheduler
+// counts it: the containers plus the sidecars (restartable init
+// containers), or the largest init container with the sidecars started
+// before it, whichever is more.
+func podRequest(p k8sPod, resource string) int {
+	sum := 0
+	for _, c := range p.Spec.Containers {
+		sum += c.request(resource)
+	}
+	sidecars, initMax := 0, 0
+	for _, c := range p.Spec.InitContainers {
+		if c.RestartPolicy == "Always" {
+			sidecars += c.request(resource)
+			continue
+		}
+		initMax = max(initMax, sidecars+c.request(resource))
+	}
+	return max(sum+sidecars, initMax)
+}
+
+// podGPURequests sums, per namespace and bookable type, the GPUs requested by
+// the non-terminated pods on the GPU nodes of the last discovery
+// (nodeFlavors: node -> flavor), Kueue-managed or not. Pods are listed node
+// by node: GPU nodes are few, the cluster's pods may be many.
+func podGPURequests(nodeFlavors map[string]string) (map[nsType]int, error) {
+	resources := database.GetGPUConfig().KubeResources()
+	out := map[nsType]int{}
+	for node, flavor := range nodeFlavors {
+		selector := url.QueryEscape("spec.nodeName=" + node + ",status.phase!=Succeeded,status.phase!=Failed")
+		next := ""
+		for {
+			path := "/api/v1/pods?limit=500&fieldSelector=" + selector
+			if next != "" {
+				path += "&continue=" + url.QueryEscape(next)
+			} else {
+				// Served from the watch cache: no etcd scan per node and sync.
+				path += "&resourceVersion=0"
+			}
+			body, err := K8sGet(path)
+			if err != nil {
+				return nil, err
+			}
+			var list struct {
+				Metadata struct {
+					Continue string `json:"continue"`
+				} `json:"metadata"`
+				Items []k8sPod `json:"items"`
+			}
+			if err := json.Unmarshal(body, &list); err != nil {
+				return nil, fmt.Errorf("parsing pod list: %w", err)
+			}
+			for _, p := range list.Items {
+				// Terminating pods are skipped: Kueue releases a preempted
+				// workload's quota at once, while its pods take a grace
+				// period to stop.
+				if p.Spec.NodeName != node || p.Metadata.DeletionTimestamp != "" || p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+					continue
+				}
+				for _, r := range resources {
+					n := podRequest(p, r)
+					if n <= 0 {
+						continue
+					}
+					if spec, ok := database.GPUSpecFor(flavor, r); ok {
+						out[nsType{p.Metadata.Namespace, spec.Type}] += n
+					}
+				}
+			}
+			if list.Metadata.Continue == "" {
+				break
+			}
+			next = list.Metadata.Continue
+		}
+	}
+	return out, nil
 }
 
 func listLocalQueues() (*k8sLocalQueueList, error) {
@@ -413,7 +608,19 @@ func getBookingDates() []string {
 	return dates
 }
 
+// syncBookings writes the sync's rows on the given dates: consumed rows for
+// Kueue usage, external rows for GPUs in use outside Kueue.
 func syncBookings(usages []resourceUsage, dates []string) error {
+	return syncRows(usages, dates, false)
+}
+
+// syncRows writes the rows of syncBookings. Reserved rows are never moved.
+// External rows go first, on units free of reservations (free ones before
+// those of consumed rows, the same unit on every date when one is free on
+// all); consumed rows then take the units left. keepExternal leaves the
+// existing external rows as they are (their count is unknown), and usages
+// then hold none.
+func syncRows(usages []resourceUsage, dates []string, keepExternal bool) error {
 	db := database.DB()
 
 	type bookingKey struct {
@@ -421,6 +628,8 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 		slotIndex int
 		date      string
 		slotType  string
+		source    string
+		desc      string // external rows: the namespace of the pods
 	}
 	desired := map[string]bookingKey{}
 	desiredMeta := map[string]string{}
@@ -448,42 +657,114 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 			return group.usages[i].Namespace < group.usages[j].Namespace
 		})
 
-		// Build set of slots occupied by reserved bookings (per date) and count per user
+		// Build set of slots occupied by reserved bookings (per date) and count
+		// per user, and the slots consumed rows hold now.
 		reservedSlots := map[string]map[int]bool{}      // date -> set of slot indices
 		reservedSlotUser := map[string]map[int]string{} // date -> slot index -> normalised user
 		userReserved := map[string]map[string]int{}     // date -> normalised user -> count of reserved slots
+		consumedHeld := map[string]map[int]bool{}       // date -> slots of current consumed rows
+		// Slots taken by this sync's rows (and kept external rows), per date.
+		consumedSlots := map[string]map[int]bool{}
 		for _, date := range dates {
 			reserved := map[int]bool{}
 			slotUser := map[int]string{}
 			perUser := map[string]int{}
+			held := map[int]bool{}
+			consumedSlots[date] = map[int]bool{}
 			rows, err := db.Query(
-				"SELECT slot_index, user FROM bookings WHERE resource = ? AND date = ? AND source = ?",
-				resource, date, database.SourceReserved,
+				"SELECT slot_index, user, source FROM bookings WHERE resource = ? AND date = ? AND source IN (?, ?, ?)",
+				resource, date, database.SourceReserved, database.SourceConsumed, database.SourceExternal,
 			)
 			if err == nil {
 				for rows.Next() {
 					var idx int
-					var u string
-					if rows.Scan(&idx, &u) == nil {
-						reserved[idx] = true
-						slotUser[idx] = normalizeUser(u)
-						perUser[normalizeUser(u)]++
+					var u, src string
+					if rows.Scan(&idx, &u, &src) != nil {
+						continue
 					}
+					switch src {
+					case database.SourceConsumed:
+						held[idx] = true
+						continue
+					case database.SourceExternal:
+						if keepExternal {
+							consumedSlots[date][idx] = true
+						}
+						continue
+					}
+					reserved[idx] = true
+					slotUser[idx] = normalizeUser(u)
+					perUser[normalizeUser(u)]++
 				}
 				rows.Close()
 			}
 			reservedSlots[date] = reserved
 			reservedSlotUser[date] = slotUser
 			userReserved[date] = perUser
+			consumedHeld[date] = held
+		}
+
+		// pickSlot returns a unit free of reservations and of this sync's rows
+		// on all the dates, preferring one no consumed row holds; -1 if none.
+		pickSlot := func(ds []string) int {
+			for _, takeHeld := range []bool{false, true} {
+				for slot := 0; slot < maxSlots; slot++ {
+					ok, held := true, false
+					for _, d := range ds {
+						if reservedSlots[d][slot] || consumedSlots[d][slot] {
+							ok = false
+							break
+						}
+						held = held || consumedHeld[d][slot]
+					}
+					if ok && held == takeHeld {
+						return slot
+					}
+				}
+			}
+			return -1
+		}
+
+		// External usage first: a pod outside Kueue holds its GPU whatever is
+		// booked. Units a reservation holds stay with it (over-commit: only
+		// logged).
+		for _, u := range group.usages {
+			if u.Source != database.SourceExternal {
+				continue
+			}
+			take := func(slot int, date string) {
+				consumedSlots[date][slot] = true
+				id := syncBookingID(database.SourceExternal, u.Namespace, u.Resource, slot, date)
+				desired[id] = bookingKey{u.Resource, slot, date, database.SlotTypeFull, database.SourceExternal, u.Namespace}
+				desiredMeta[id] = u.User
+			}
+			overCommit := false
+			for i := 0; i < u.Count; i++ {
+				if slot := pickSlot(dates); slot >= 0 {
+					for _, date := range dates {
+						take(slot, date)
+					}
+					continue
+				}
+				for _, date := range dates {
+					if slot := pickSlot([]string{date}); slot >= 0 {
+						take(slot, date)
+					} else {
+						overCommit = true
+					}
+				}
+			}
+			if overCommit {
+				warnOnce("kueue sync: GPUs in use outside Kueue overlap reservations (over-commit); the excess is not shown",
+					"resource", u.Resource, "namespace", u.Namespace)
+			}
 		}
 
 		// Assign consumed bookings to first available slot, skipping units already covered by reservations
-		consumedSlots := map[string]map[int]bool{}
-		for _, date := range dates {
-			consumedSlots[date] = map[int]bool{}
-		}
-
 		for _, u := range group.usages {
+			if u.Source == database.SourceExternal {
+				continue
+			}
 			for i := 0; i < u.Count; i++ {
 				normalUser := normalizeUser(u.User)
 
@@ -505,7 +786,7 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 					continue
 				}
 
-				// Find a slot that is not already consumed on any date and not
+				// Find a slot that is not already taken on any date and not
 				// reserved on the uncovered dates (where the consumed booking
 				// will actually be written).
 				slotIdx := -1
@@ -532,7 +813,7 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 					}
 				}
 				if slotIdx < 0 {
-					slog.Warn("kueue sync: no free slot within resource limit, skipping",
+					warnOnce("kueue sync: no free slot within resource limit, skipping",
 						"resource", u.Resource, "user", u.User, "maxSlots", maxSlots)
 					continue
 				}
@@ -547,20 +828,15 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 					consumedSlots[date][slotIdx] = true
 				}
 				for _, date := range uncoveredDates {
-					id := kueueBookingID(u.Namespace, u.Resource, slotIdx, date)
-					desired[id] = bookingKey{
-						resource:  u.Resource,
-						slotIndex: slotIdx,
-						date:      date,
-						slotType:  database.SlotTypeFull,
-					}
+					id := syncBookingID(database.SourceConsumed, u.Namespace, u.Resource, slotIdx, date)
+					desired[id] = bookingKey{u.Resource, slotIdx, date, database.SlotTypeFull, database.SourceConsumed, ""}
 					desiredMeta[id] = u.User
 				}
 			}
 		}
 	}
 
-	rows, err := db.Query("SELECT id, resource, slot_index, date, slot_type FROM bookings WHERE source = ?", database.SourceConsumed)
+	rows, err := db.Query("SELECT id, date, source FROM bookings WHERE source IN (?, ?)", database.SourceConsumed, database.SourceExternal)
 	if err != nil {
 		return fmt.Errorf("querying kueue bookings: %w", err)
 	}
@@ -571,12 +847,14 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 
 	today := time.Now().UTC().Format("2006-01-02")
 	for rows.Next() {
-		var id, resource, date, slotType string
-		var slotIndex int
-		if err := rows.Scan(&id, &resource, &slotIndex, &date, &slotType); err != nil {
+		var id, date, source string
+		if err := rows.Scan(&id, &date, &source); err != nil {
 			continue
 		}
 		existing[id] = true
+		if keepExternal && source == database.SourceExternal {
+			continue
+		}
 		if _, want := desired[id]; !want && date >= today {
 			toRemove = append(toRemove, id)
 		}
@@ -586,7 +864,7 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 	}
 
 	for _, id := range toRemove {
-		db.Exec("DELETE FROM bookings WHERE id = ? AND source = ?", id, database.SourceConsumed)
+		db.Exec("DELETE FROM bookings WHERE id = ? AND source IN (?, ?)", id, database.SourceConsumed, database.SourceExternal)
 	}
 	if len(toRemove) > 0 {
 		slog.Info("kueue sync: removed stale bookings", "count", len(toRemove))
@@ -614,8 +892,8 @@ func syncBookings(usages []resourceUsage, dates []string) error {
 		}
 
 		_, err = db.Exec(
-			"INSERT OR IGNORE INTO bookings (id, user, email, resource, slot_index, date, slot_type, created_at, source, description, start_hour, end_hour, utc_offset) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, '', 0, 24, 0)",
-			id, user, key.resource, key.slotIndex, key.date, key.slotType, createdAt, database.SourceConsumed,
+			"INSERT OR IGNORE INTO bookings (id, user, email, resource, slot_index, date, slot_type, created_at, source, description, start_hour, end_hour, utc_offset) VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, 0, 24, 0)",
+			id, user, key.resource, key.slotIndex, key.date, key.slotType, createdAt, key.source, key.desc,
 		)
 		if err != nil {
 			slog.Error("kueue sync: failed to insert booking", "bookingId", id, "error", err)
@@ -724,14 +1002,25 @@ func normalizeUser(u string) string {
 	return u
 }
 
-func kueueBookingID(namespace, resource string, slotIndex int, date string) string {
-	parts := strings.Split(resource, "/")
-	short := parts[len(parts)-1]
-	// Strip everything after "." and remove dashes for compact ID
-	// e.g. "mig-3g.71gb" -> "mig-3g" -> "mig3g", "gpu" -> "gpu"
-	if dotIdx := strings.Index(short, "."); dotIdx >= 0 {
-		short = short[:dotIdx]
+// syncBookingID names a row of the kueue sync: "kueue_<ns>_<type>_s<slot>_<date>"
+// for consumed rows, "external_..." for external ones. The type is kept whole
+// ("/" becomes "~"), and "_" appears in no namespace or type, so IDs of
+// different rows never collide.
+func syncBookingID(source, namespace, resource string, slotIndex int, date string) string {
+	prefix := "kueue"
+	if source == database.SourceExternal {
+		prefix = "external"
 	}
-	short = strings.ReplaceAll(short, "-", "")
-	return fmt.Sprintf("kueue-%s-%s-s%d-%s", namespace, short, slotIndex, date)
+	// ponytail: other characters (only possible in a static config's own
+	// `type`) map to "-" and could collide; such types are not expected.
+	typ := strings.Map(func(r rune) rune {
+		switch {
+		case r == '/':
+			return '~'
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '.':
+			return r
+		}
+		return '-'
+	}, strings.ToLower(resource))
+	return fmt.Sprintf("%s_%s_%s_s%d_%s", prefix, namespace, typ, slotIndex, date)
 }

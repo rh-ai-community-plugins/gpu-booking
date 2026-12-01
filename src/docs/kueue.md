@@ -37,9 +37,28 @@ Kueue auto-bookings are visually distinct in the booking grid:
 
 The owner is resolved from the namespace's `gpubooking.openshift.io/owner` label, then its `openshift.io/requester` annotation (set by OpenShift on self-provisioned projects), falling back to the namespace name.
 
+### GPUs in use outside Kueue
+
+Pods that Kueue does not manage (model servers, namespaces without `kueue.openshift.io/managed`, other teams' workloads) can hold GPUs too. Each sync lists the pods on the GPU nodes and, per namespace and GPU type, counts what they request beyond the namespace's Kueue usage. Those GPUs get **external** auto-bookings (`source: "external"`, ID `external_{namespace}_...`):
+
+- Shown as **in use outside Kueue** with the namespace owner and the namespace; no Reserve, Override or Cancel button
+- **Not bookable**: they count against availability like reserved bookings, and booking requests skip them
+- Placed on units no reservation holds, free units first, then units of consumed auto-bookings (which move to the units left)
+- Shown once two syncs in a row count them, removed as soon as a sync no longer does
+- Kept as they are while the pods cannot be listed
+- Taken off the `unreserved` Cohort's GPU quota, so Kueue does not admit workloads onto them
+
+If such pods hold a unit a reservation already has, the reservation stays: the over-commit is only logged by the backend. Detection needs GPU discovery and `list` on pods (granted by the chart).
+
+**Known limits** of counting by namespace (no pod label marks Kueue-managed pods across all Kueue versions and job types):
+
+- A namespace that runs both Kueue workloads and unmanaged pods can hide unmanaged GPUs while its Kueue reservation is larger than its live pods (e.g. a workload admitted whose pods are not running yet).
+- Kueue workloads admitted on a flavor that maps to no GPU model of the plugin (for example a flavor outside the `unreserved` Cohort without node labels) are not subtracted, so their pods count as external.
+- A reservation is Kueue quota only: if you run an unmanaged pod on a GPU you reserved, the unit shows both as your reservation and, on another unit, as in use outside Kueue.
+
 ### Consumed bookings in the GPU Usage Overview
 
-In the stacked bar chart, consumed bookings appear in **green** while reserved bookings appear in **red**. This gives you a quick visual of how much capacity is used by active workloads vs. user reservations.
+In the stacked bar chart, consumed bookings appear in **green**, GPUs in use outside Kueue in **orange**, and reserved bookings in **red**. This gives you a quick visual of how much capacity is used by active workloads vs. user reservations.
 
 ---
 
@@ -66,7 +85,7 @@ This means you can always guarantee access to a GPU resource by making a reserva
 ### Booking creation
 
 - Auto-bookings have `source: "consumed"` (user bookings have `source: "reserved"`)
-- Each auto-booking has a deterministic ID: `kueue-{namespace}-{resource}-s{slot}-{date}`
+- Each auto-booking has a deterministic ID: `kueue_{namespace}_{type}_s{slot}_{date}`, the type with `/` written `~` (`external_...` for GPUs in use outside Kueue; earlier releases used `kueue-...`)
 - Bookings are created for today through the end of the current week
 - On Sunday, bookings extend through the following Sunday
 
@@ -82,8 +101,9 @@ Each sync cycle:
 ### Cancellation rules
 
 - Normal users **cannot cancel** consumed auto-bookings (returns `consumed_booking` error)
+- Nobody can cancel or override external auto-bookings (returns `external_booking`); they go when the pods stop
 - Users can **override** consumed bookings with the Override button, which opens the booking dialog and replaces the auto-booking with a reserved one
-- Administrators can delete any booking, including consumed ones
+- Administrators can delete any booking except external ones (refused with `external_booking`); bulk admin deletes remove them too, and the next sync recreates them
 - If an admin deletes a consumed booking, it will be recreated on the next sync cycle if the workload is still active
 
 ### System reservations
