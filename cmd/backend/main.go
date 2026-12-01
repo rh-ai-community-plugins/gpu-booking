@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"github.com/gorilla/mux"
 	"github.com/rh-ai-community-plugins/gpu-booking/pkg/api"
@@ -51,6 +52,15 @@ func main() {
 	}
 
 	// GPU discovery config
+	if v := os.Getenv("USER_NAMESPACE_TEMPLATE"); v != "" {
+		if !strings.Contains(v, "{username}") || !api.IsValidK8sName(strings.ReplaceAll(v, "{username}", "a")) {
+			slog.Error("USER_NAMESPACE_TEMPLATE must contain {username} and otherwise only lowercase letters, digits and dashes", "value", v)
+			os.Exit(1)
+		}
+		kube.UserNamespaceTemplate = v
+	}
+	kube.NamespaceProvisioning = os.Getenv("NAMESPACE_PROVISIONING") != "false"
+	kube.ManageBaseline = os.Getenv("KUEUE_MANAGE_BASELINE") != "false"
 	kube.DiscoveryEnabled = os.Getenv("GPU_DISCOVERY_ENABLED") == "true"
 	kube.DiscoveryInterval = 600
 	if v := os.Getenv("GPU_DISCOVERY_INTERVAL"); v != "" {

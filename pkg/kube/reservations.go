@@ -46,28 +46,25 @@ func labelValue(labels map[string]string, key string) string {
 	return labels[legacyLabelPrefix+strings.TrimPrefix(key, labelPrefix)]
 }
 
-// sanitizeK8sName converts a username (e.g. "cluster-admin@redhat.com") into a
-// valid Kubernetes resource name by stripping the @domain suffix and replacing
-// any invalid characters. This matches the namespace convention (e.g. "user-alice").
+// sanitizeK8sName converts a username (e.g. "Alice.Smith@example.com") into a
+// valid namespace name fragment (DNS-1123 label: lowercase letters, digits and
+// dashes) by stripping the @domain suffix and replacing other characters.
 func sanitizeK8sName(name string) string {
 	name = strings.ToLower(name)
-	// Strip @domain - namespaces use short usernames (e.g. "user-alice")
 	if idx := strings.Index(name, "@"); idx >= 0 {
 		name = name[:idx]
 	}
-	// Replace any remaining invalid characters with dashes
 	var b strings.Builder
 	for _, c := range name {
-		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' {
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
 			b.WriteRune(c)
 		} else {
 			b.WriteRune('-')
 		}
 	}
-	result := b.String()
-	result = strings.Trim(result, "-.")
-	if len(result) > 253 {
-		result = result[:253]
+	result := strings.Trim(b.String(), "-")
+	if len(result) > 63 {
+		result = strings.Trim(result[:63], "-")
 	}
 	return result
 }
@@ -75,7 +72,8 @@ func sanitizeK8sName(name string) string {
 var ReservationSyncEnabled = true
 
 // syncState tracks coalesced sync requests:
-//   0 = idle, 1 = running, 2 = running + re-run requested
+//
+//	0 = idle, 1 = running, 2 = running + re-run requested
 var syncState int32
 
 // TriggerSyncReservations requests a reservation sync without blocking the caller.
@@ -126,12 +124,13 @@ type userReservation struct {
 	IsSystem bool
 }
 
-// cqName returns the ClusterQueue name for a reservation.
+// cqName returns the ClusterQueue name for a reservation: the namespace for
+// user bookings, "system-<namespace>" for system bookings.
 func (r userReservation) cqName() string {
 	if r.IsSystem {
 		return "system-" + r.User
 	}
-	return "user-" + sanitizeK8sName(r.User)
+	return UserNamespace(r.User)
 }
 
 // namespace returns the Kubernetes namespace the reservation applies to.
@@ -139,7 +138,7 @@ func (r userReservation) namespace() string {
 	if r.IsSystem {
 		return r.User
 	}
-	return "user-" + sanitizeK8sName(r.User)
+	return UserNamespace(r.User)
 }
 
 func InitReservationSync() {
@@ -173,6 +172,12 @@ func SyncReservations() {
 	if err != nil {
 		slog.Error("reservation sync failed", "error", err)
 		return
+	}
+
+	if ManageBaseline {
+		if err := ensureBaseline(); err != nil {
+			slog.Error("reservation sync: failed to ensure Kueue baseline", "error", err)
+		}
 	}
 
 	for _, res := range reservations {
@@ -339,13 +344,17 @@ func applyUserReservation(res userReservation) error {
 		})
 	}
 
-	cqLabels := map[string]string{
-		labelUntil: untilStr,
+	if NamespaceProvisioning {
+		if err := provisionNamespace(ns); err != nil {
+			slog.Error("reservation sync: failed to provision namespace", "namespace", ns, "error", err)
+		}
 	}
-	// System bookings record their target namespace on the ClusterQueue so the
-	// drain/cleanup paths can find the LocalQueue/HardwareProfiles to remove.
-	if res.IsSystem {
-		cqLabels[labelNamespace] = ns
+
+	// The ClusterQueue records its namespace so the drain/cleanup paths can
+	// find the LocalQueue/HardwareProfiles to remove.
+	cqLabels := map[string]string{
+		labelUntil:     untilStr,
+		labelNamespace: ns,
 	}
 
 	cq := map[string]any{
@@ -668,10 +677,9 @@ func getClusterQueueWorkloadCount(name string) int {
 }
 
 // namespaceForCQ derives the Kubernetes namespace holding a ClusterQueue's
-// LocalQueue and HardwareProfiles. System bookings label their ClusterQueue
-// with the target namespace; for user bookings the CQ name equals the
-// namespace. Falls back to stripping the "system-" prefix for system CQs
-// missing the label.
+// LocalQueue and HardwareProfiles from its namespace label. ClusterQueues
+// created before every CQ carried the label fall back to the name: the
+// "system-" prefix stripped for system bookings, the name itself otherwise.
 func namespaceForCQ(name string, labels map[string]string) string {
 	if ns := labelValue(labels, labelNamespace); ns != "" {
 		return ns

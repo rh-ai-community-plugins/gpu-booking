@@ -189,6 +189,8 @@ If a booking operation fails, an error banner appears at the top of the page. Co
 | `you are not an admin of namespace <name>` | You tried to create a system booking for a namespace you are not an administrator of. Ask a namespace or cluster admin to make the booking. |
 | `invalid_namespace` | The system booking namespace is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |
 | `namespace_not_found` | The system booking namespace does not exist in the cluster. Check the spelling and try again. |
+| `user_namespace_missing` | Your booking namespace does not exist and you are not allowed to create projects. Ask a cluster admin to create it. |
+| `namespace_create_failed` | Creating your booking namespace failed. Try again, or ask a cluster admin to check the backend logs. |
 | Network error | The server may be temporarily unavailable. Try refreshing the page. |
 
 ---

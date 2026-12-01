@@ -27,12 +27,14 @@ Every GPU and MIG resource the nodes advertise (e.g. `nvidia.com/gpu`, `nvidia.c
 
 ## After installing
 
-| You create once | You create per user | The plugin manages |
-|-----------------|---------------------|--------------------|
-| A GPU `ResourceFlavor` | Namespace `user-<username>` with its labels | The `unreserved` Cohort |
-| The `unreserved` ClusterQueue (quota 0, cohort `unreserved`) | A `default` LocalQueue pointing at `unreserved` | Per-booking ClusterQueues, `reserved` LocalQueues and `reserved-*` HardwareProfiles |
+With the default chart values there is nothing to set up. The plugin:
 
-Onboarding a user:
+- creates the GPU `ResourceFlavor` and the `unreserved` ClusterQueue if they are missing (`kueue.manageBaseline`);
+- creates a user's `user-<username>` namespace at their first booking, as the user, when they may create projects (`userNamespaces.provision`);
+- adds the Kueue/dashboard labels and a `default` LocalQueue to every namespace it books into;
+- manages the `unreserved` Cohort and the per-booking queues and hardware profiles.
+
+It never modifies objects that already exist. If users cannot create projects on your cluster, create their namespaces yourself:
 
 ```bash
 oc create namespace user-alice
@@ -48,7 +50,7 @@ spec:
 EOF
 ```
 
-The namespace name is the OpenShift username, lowercased, with any `@domain` removed. The plugin does not create namespaces: a booking for a user without one cannot be used.
+The namespace name follows `userNamespaces.template` (default `user-{username}`): the OpenShift username, lowercased, with any `@domain` removed and other characters replaced by `-`.
 
 | Namespace label | Purpose |
 |-----------------|---------|
@@ -56,7 +58,7 @@ The namespace name is the OpenShift username, lowercased, with any `@domain` rem
 | `kueue.openshift.io/managed: "true"` | Kueue manages its workloads |
 | `gpubooking.openshift.io/owner` | Optional -- owner shown on auto-bookings (defaults to the `openshift.io/requester` annotation, then the namespace name) |
 
-Shared namespaces used for [system bookings](making-bookings) need the same labels and `default` LocalQueue.
+Shared namespaces used for [system bookings](making-bookings) must exist; the plugin adds the labels and `default` LocalQueue when it books into them.
 
 ---
 

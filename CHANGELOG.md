@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The plugin sets up Kueue and user namespaces itself, so admins only install and register it:
+  - creates the GPU ResourceFlavor and the `unreserved` ClusterQueue when missing
+    (`kueue.manageBaseline`, default on; existing objects are never modified);
+  - creates a missing user namespace at the first booking through an OpenShift
+    `ProjectRequest` made with the user's own token, and refuses the booking with
+    `user_namespace_missing` when the user may not create projects;
+  - adds the `kueue.openshift.io/managed` / `opendatahub.io/dashboard` labels and a `default`
+    LocalQueue to namespaces it books into (`userNamespaces.provision`, default on).
+  The backend ServiceAccount gains `patch` on namespaces and `get`/`create` on
+  ResourceFlavors; a ValidatingAdmissionPolicy (`bff.namespaceGuard.enabled`) restricts the
+  namespace patch to adding those two labels.
+- `userNamespaces.template` chart value (default `user-{username}`) to name user booking
+  namespaces.
+
 - `flavorName` in the static GPU config (`gpuConfig.flavorName` chart value, default `h200`):
   the Kueue ResourceFlavor used when GPU discovery is off. It was hard-coded to `h200` before.
 
@@ -28,6 +42,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   install guide (registration script that keeps other plugins, upgrade, uninstall), a new
   [Configure GPU Queues and User Namespaces](docs/setup/CONFIGURE.md) guide, and a check-first
   prerequisites page. Site-specific group names and examples removed from the RBAC guide.
+
+### Fixed
+
+- Usernames containing dots now map to valid namespace names (`alice.smith` →
+  `user-alice-smith`); they produced invalid `user-alice.smith` names before.
+- The active-reservation marker in the booking grid now uses the same sanitized queue name as
+  the reservation sync (it showed `user-<raw username>` for usernames with uppercase letters
+  or an email domain).
+- Every plugin-created ClusterQueue now records its namespace in a label, so cleanup finds the
+  right namespace with any namespace name template.
 
 ### Removed
 

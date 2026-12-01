@@ -278,7 +278,9 @@ The two compose: many deployments manage the *baseline* (flavor, `unreserved` co
 queues, `default` profiles) in Git while letting the plugin own the per-reservation objects —
 the plugin only touches objects it names itself (`user-*`, `system-*`, `reserved*`). If you use
 ArgoCD over the shared objects, add an `ignoreDifferences` on `/spec/resourceGroups` for
-`ClusterQueue`/`Cohort` so syncs don't revert the quota the plugin subtracts for reservations.
+`ClusterQueue`/`Cohort` so syncs don't revert the quota the plugin subtracts for reservations,
+and set `kueue.manageBaseline=false` so the plugin does not create the flavor and `unreserved`
+ClusterQueue itself.
 
 On clusters where Kueue quota (rather than live node discovery) is the source of truth, set
 `gpuDiscovery.enabled=false` and provide the resource list and flavor name in the chart's

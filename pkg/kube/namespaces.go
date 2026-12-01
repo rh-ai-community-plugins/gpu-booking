@@ -1,0 +1,283 @@
+package kube
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+)
+
+// Settings for namespace provisioning and the Kueue baseline, set from the
+// environment at startup.
+var (
+	// UserNamespaceTemplate names a user's booking namespace; "{username}" is
+	// replaced by the sanitized OpenShift username.
+	UserNamespaceTemplate = "user-{username}"
+	// NamespaceProvisioning lets the plugin create missing user namespaces
+	// (as the user) and add the Kueue labels and `default` LocalQueue to
+	// namespaces it books into.
+	NamespaceProvisioning = true
+	// ManageBaseline lets the plugin create the GPU ResourceFlavor and the
+	// `unreserved` ClusterQueue when they do not exist. Existing objects are
+	// never modified.
+	ManageBaseline = true
+)
+
+// Labels a namespace needs before Kueue admits its workloads and the dashboard
+// lists it as a project.
+var provisionedNamespaceLabels = map[string]string{
+	"kueue.openshift.io/managed": "true",
+	"opendatahub.io/dashboard":   "true",
+}
+
+// ErrNamespaceCreateForbidden is returned when the user may not create their
+// namespace (self-provisioning disabled for them).
+var ErrNamespaceCreateForbidden = errors.New("namespace creation forbidden")
+
+// UserNamespace returns the namespace a user's bookings apply to.
+func UserNamespace(username string) string {
+	ns := strings.ReplaceAll(UserNamespaceTemplate, "{username}", sanitizeK8sName(username))
+	if len(ns) > 63 {
+		ns = ns[:63]
+	}
+	return strings.Trim(ns, "-")
+}
+
+// ReservationCQName returns the ClusterQueue name of a booking owner's
+// reservation (the namespace for user bookings, "system-<ns>" for system ones).
+func ReservationCQName(owner string, isSystem bool) string {
+	return userReservation{User: owner, IsSystem: isSystem}.cqName()
+}
+
+// k8sRequest sends a request to the API server with the given bearer token
+// and returns the status code and body.
+func k8sRequest(method, path, contentType string, body []byte, token string) (int, []byte, error) {
+	req, err := http.NewRequest(method, k8sHost+path, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Accept", "application/json")
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	resp, err := k8sHTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("k8s %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	respBody, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, respBody, nil
+}
+
+// k8sCreateIfMissing creates an object with the ServiceAccount token, treating
+// "already exists" as success. Existing objects are left untouched.
+func k8sCreateIfMissing(collectionPath string, manifest map[string]any) (bool, error) {
+	body, err := json.Marshal(manifest)
+	if err != nil {
+		return false, err
+	}
+	status, respBody, err := k8sRequest("POST", collectionPath, "application/json", body, k8sToken)
+	if err != nil {
+		return false, err
+	}
+	switch {
+	case status == http.StatusConflict:
+		return false, nil
+	case status >= 300:
+		return false, fmt.Errorf("k8s create %s returned %d: %s", collectionPath, status, truncateBody(respBody))
+	}
+	return true, nil
+}
+
+// CreateUserProject creates a namespace through an OpenShift ProjectRequest
+// using the user's own token, so the cluster's self-provisioning policy
+// applies. Returns ErrNamespaceCreateForbidden when the user may not do it.
+func CreateUserProject(ns, userToken string) error {
+	body, _ := json.Marshal(map[string]any{
+		"apiVersion": "project.openshift.io/v1",
+		"kind":       "ProjectRequest",
+		"metadata":   map[string]any{"name": ns},
+	})
+	status, respBody, err := k8sRequest("POST", "/apis/project.openshift.io/v1/projectrequests", "application/json", body, userToken)
+	if err != nil {
+		return err
+	}
+	switch {
+	case status == http.StatusForbidden:
+		return ErrNamespaceCreateForbidden
+	case status == http.StatusConflict:
+		return nil
+	case status >= 300:
+		return fmt.Errorf("project request %s returned %d: %s", ns, status, truncateBody(respBody))
+	}
+	slog.Info("namespace provisioning: created project", "namespace", ns)
+	return nil
+}
+
+// provisionNamespace adds the Kueue/dashboard labels and a `default`
+// LocalQueue (pointing at `unreserved`) to a namespace when they are missing.
+// Existing labels and LocalQueues are not changed.
+func provisionNamespace(ns string) error {
+	body, err := K8sGet("/api/v1/namespaces/" + ns)
+	if err != nil {
+		return err
+	}
+	var namespace k8sNamespace
+	if err := json.Unmarshal(body, &namespace); err != nil {
+		return fmt.Errorf("parsing namespace: %w", err)
+	}
+	missing := map[string]string{}
+	for k, v := range provisionedNamespaceLabels {
+		if _, ok := namespace.Metadata.Labels[k]; !ok {
+			missing[k] = v
+		}
+	}
+	if len(missing) > 0 {
+		patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"labels": missing}})
+		status, respBody, err := k8sRequest("PATCH", "/api/v1/namespaces/"+ns, "application/merge-patch+json", patch, k8sToken)
+		if err != nil {
+			return err
+		}
+		if status >= 300 {
+			return fmt.Errorf("labeling namespace %s returned %d: %s", ns, status, truncateBody(respBody))
+		}
+		slog.Info("namespace provisioning: labeled namespace", "namespace", ns)
+	}
+
+	created, err := k8sCreateIfMissing(fmt.Sprintf("/apis/kueue.x-k8s.io/v1beta1/namespaces/%s/localqueues", ns), map[string]any{
+		"apiVersion": "kueue.x-k8s.io/v1beta1",
+		"kind":       "LocalQueue",
+		"metadata":   map[string]any{"name": "default", "namespace": ns},
+		"spec":       map[string]any{"clusterQueue": "unreserved"},
+	})
+	if err != nil {
+		return err
+	}
+	if created {
+		slog.Info("namespace provisioning: created default LocalQueue", "namespace", ns)
+	}
+	return nil
+}
+
+// ensureBaseline creates the GPU ResourceFlavor and the `unreserved`
+// ClusterQueue when they are missing. The flavor targets every GPU node and
+// tolerates the GPU nodes' NoSchedule/NoExecute taints.
+func ensureBaseline() error {
+	cfg := database.GetGPUConfig()
+	if len(cfg.Resources) == 0 {
+		return nil
+	}
+	flavor := database.FlavorName()
+
+	exists, err := K8sResourceExists("/apis/kueue.x-k8s.io/v1beta1/resourceflavors/" + flavor)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		tolerations, err := gpuNodeTolerations()
+		if err != nil {
+			return err
+		}
+		spec := map[string]any{"nodeLabels": map[string]string{"nvidia.com/gpu.present": "true"}}
+		if len(tolerations) > 0 {
+			spec["tolerations"] = tolerations
+		}
+		if created, err := k8sCreateIfMissing("/apis/kueue.x-k8s.io/v1beta1/resourceflavors", map[string]any{
+			"apiVersion": "kueue.x-k8s.io/v1beta1",
+			"kind":       "ResourceFlavor",
+			"metadata":   map[string]any{"name": flavor},
+			"spec":       spec,
+		}); err != nil {
+			return err
+		} else if created {
+			slog.Info("baseline: created ResourceFlavor", "flavor", flavor)
+		}
+	}
+
+	covered := []string{"cpu", "memory"}
+	quotas := []map[string]any{
+		{"name": "cpu", "nominalQuota": "0"},
+		{"name": "memory", "nominalQuota": "0"},
+	}
+	for _, spec := range cfg.Resources {
+		covered = append(covered, spec.Type)
+		quotas = append(quotas, map[string]any{"name": spec.Type, "nominalQuota": "0"})
+	}
+	created, err := k8sCreateIfMissing("/apis/kueue.x-k8s.io/v1beta1/clusterqueues", map[string]any{
+		"apiVersion": "kueue.x-k8s.io/v1beta1",
+		"kind":       "ClusterQueue",
+		"metadata":   map[string]any{"name": "unreserved"},
+		"spec": map[string]any{
+			"cohort":            "unreserved",
+			"namespaceSelector": map[string]any{},
+			"preemption":        map[string]any{"reclaimWithinCohort": "Never"},
+			"queueingStrategy":  "BestEffortFIFO",
+			"resourceGroups": []map[string]any{{
+				"coveredResources": covered,
+				"flavors":          []map[string]any{{"name": flavor, "resources": quotas}},
+			}},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	if created {
+		slog.Info("baseline: created unreserved ClusterQueue", "flavor", flavor)
+	}
+	return nil
+}
+
+// gpuNodeTolerations returns tolerations matching the scheduling taints of
+// GPU nodes, deduplicated.
+func gpuNodeTolerations() ([]map[string]any, error) {
+	body, err := K8sGet("/api/v1/nodes?labelSelector=nvidia.com%2Fgpu.present%3Dtrue")
+	if err != nil {
+		return nil, err
+	}
+	var nodes struct {
+		Items []struct {
+			Spec struct {
+				Taints []struct {
+					Key    string `json:"key"`
+					Value  string `json:"value"`
+					Effect string `json:"effect"`
+				} `json:"taints"`
+			} `json:"spec"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &nodes); err != nil {
+		return nil, fmt.Errorf("parsing node list: %w", err)
+	}
+	seen := map[string]bool{}
+	var tolerations []map[string]any
+	for _, n := range nodes.Items {
+		for _, t := range n.Spec.Taints {
+			if t.Effect != "NoSchedule" && t.Effect != "NoExecute" {
+				continue
+			}
+			// Node lifecycle taints (unreachable, not-ready, ...) are not pool taints.
+			if strings.HasPrefix(t.Key, "node.kubernetes.io/") || strings.HasPrefix(t.Key, "node.cloudprovider.kubernetes.io/") {
+				continue
+			}
+			id := t.Key + "=" + t.Value + ":" + t.Effect
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			tol := map[string]any{"key": t.Key, "effect": t.Effect, "operator": "Exists"}
+			if t.Value != "" {
+				tol["operator"] = "Equal"
+				tol["value"] = t.Value
+			}
+			tolerations = append(tolerations, tol)
+		}
+	}
+	return tolerations, nil
+}

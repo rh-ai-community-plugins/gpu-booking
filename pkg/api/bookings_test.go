@@ -275,6 +275,36 @@ func TestGetBookings(t *testing.T) {
 	}
 }
 
+// The active reservation shown in the UI must use the same sanitized name as
+// the ClusterQueue the sync creates.
+func TestGetBookingsActiveReservationSanitizedName(t *testing.T) {
+	setupTestDB(t)
+	db := database.DB()
+
+	today := time.Now().UTC().Format("2006-01-02")
+	_, err := db.Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"booking-1", "Alice.Smith@example.com", "", "nvidia.com/gpu", 0, today, "full", "now", database.SourceReserved, "desc", 0, 24, 0, database.BookingTypeUser,
+	)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	req := reqWithUser(httptest.NewRequest(http.MethodGet, "/bookings", nil), testUser())
+	w := httptest.NewRecorder()
+	GetBookings(w, req)
+
+	var resp struct {
+		ActiveReservations map[string]string `json:"activeReservations"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := resp.ActiveReservations["Alice.Smith@example.com"]; got != "user-alice-smith" {
+		t.Errorf("activeReservations = %q, want user-alice-smith", got)
+	}
+}
+
 func TestGetBookingsEmpty(t *testing.T) {
 	setupTestDB(t)
 

@@ -59,19 +59,24 @@ remote:
 # chart/templates/bff-rbac.yaml). Permissions derived from the Go backend code:
 #   - TokenReview + SubjectAccessReview create: the auth middleware verifies the
 #     user's Bearer token and checks the gpubooking.openshift.io admin verb
-#   - Kueue ClusterQueues/LocalQueues/Cohorts: get, list, patch, delete
-#   - Kueue Workloads + ResourceFlavors: list
+#   - Kueue ClusterQueues/LocalQueues: get, list, create, patch, delete
+#   - Kueue Cohorts: get, create, patch; Workloads: list
+#   - Kueue ResourceFlavors: get, list, create (baseline flavor if missing)
 #   - OpenDataHub HardwareProfiles: get, list, create, patch, delete
-#   - core nodes: list (GPU discovery); core namespaces: get
+#   - core nodes: list (GPU discovery)
+#   - core namespaces: get, patch (add Kueue/dashboard labels; limited by the
+#     chart's namespace-guard ValidatingAdmissionPolicy)
 rbac:
   required_roles:
     - "authentication.k8s.io/tokenreviews: create"
     - "authorization.k8s.io/subjectaccessreviews: create"
-    - "kueue.x-k8s.io/clusterqueues, localqueues, cohorts: get, list, patch, delete"
-    - "kueue.x-k8s.io/workloads, resourceflavors: list"
+    - "kueue.x-k8s.io/clusterqueues, localqueues: get, list, create, patch, delete"
+    - "kueue.x-k8s.io/cohorts: get, create, patch"
+    - "kueue.x-k8s.io/workloads: list"
+    - "kueue.x-k8s.io/resourceflavors: get, list, create"
     - "infrastructure.opendatahub.io/hardwareprofiles: get, list, create, patch, delete"
     - "core/nodes: list"
-    - "core/namespaces: get"
+    - "core/namespaces: get, patch"
   cluster_roles: true
 
 # --- Support (optional) ---

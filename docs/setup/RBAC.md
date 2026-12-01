@@ -45,16 +45,21 @@ The Helm chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding
 | `kueue.x-k8s.io` | `localqueues` | `get, list, create, patch, delete` | `reserved` LocalQueue per namespace |
 | `kueue.x-k8s.io` | `cohorts` | `get, create, patch` | Shrink/restore the `unreserved` cohort |
 | `kueue.x-k8s.io` | `workloads` | `list` | Auto-bookings from live usage; preemption banner |
-| `kueue.x-k8s.io` | `resourceflavors` | `list` | Resolve the flavor used in quotas |
+| `kueue.x-k8s.io` | `resourceflavors` | `get, list, create` | Resolve the flavor used in quotas; create it if missing (`kueue.manageBaseline`) |
 | `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, create, patch, delete` | `reserved-*` profiles for workbench launches |
 | `""` (core) | `nodes` | `list` | GPU/MIG discovery from node allocatable |
-| `""` (core) | `namespaces` | `get` | Check system booking namespaces exist; read the owner label |
+| `""` (core) | `namespaces` | `get, patch` | Check namespaces exist; read the owner label; add the Kueue/dashboard labels (`userNamespaces.provision`) |
 
 Notes:
 
 - **`create` on ClusterQueues/LocalQueues/Cohorts/HardwareProfiles is required for server-side apply** — the
   sync uses `PATCH apply-patch+yaml`, which needs create rights for objects that do not exist
   yet.
+- **`patch` on namespaces is limited by a ValidatingAdmissionPolicy** shipped with the chart
+  (`bff.namespaceGuard.enabled`): the backend may only add the `kueue.openshift.io/managed` and
+  `opendatahub.io/dashboard` labels; any other label or annotation change is denied.
+- **Missing user namespaces are created with the user's own token** (an OpenShift
+  `ProjectRequest`), not the ServiceAccount's, so your self-provisioning policy decides.
 - **Cluster-scoped is inherent**: ClusterQueues, Cohorts and ResourceFlavors are cluster-scoped
   API objects, and GPU discovery needs to read all nodes. The chart cannot scope these to a
   namespace. The only namespaced objects the backend manages (LocalQueues, HardwareProfiles)

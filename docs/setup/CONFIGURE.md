@@ -1,14 +1,29 @@
 # Configure GPU Queues and User Namespaces
 
-Run these steps once after [installing the plugin](../deployment/OPENSHIFT_DEPLOY.md), then
-step 3 for every new user. All commands need cluster-admin.
+## With the default settings: nothing to do
 
-**What you create vs what the plugin creates:**
+The plugin sets up Kueue and user namespaces itself:
 
-| You create (once) | You create (per user / shared namespace) | The plugin creates and deletes |
+| What | When | Chart value to turn it off |
 |---|---|---|
-| A GPU `ResourceFlavor` | The namespace and its labels | The `unreserved` Cohort (sized from GPU discovery) |
-| The `unreserved` ClusterQueue | A `default` LocalQueue | Per-booking ClusterQueue, `reserved` LocalQueue, `reserved-*` HardwareProfiles |
+| GPU `ResourceFlavor` and `unreserved` ClusterQueue (steps 1–2 below) | First sync after install, only if missing | `kueue.manageBaseline=false` |
+| The user's namespace `user-<username>` | At the user's first booking, created **as the user** (OpenShift project request) | `userNamespaces.provision=false` |
+| Kueue/dashboard labels and a `default` LocalQueue on any namespace it books into (steps 3–4) | At each reservation sync, only what is missing | `userNamespaces.provision=false` |
+| The `unreserved` Cohort, per-booking queues and hardware profiles | Always | — |
+
+The plugin never modifies objects that already exist: your own flavor, queues and labels win.
+A ValidatingAdmissionPolicy (`bff.namespaceGuard.enabled`, on by default) restricts the
+backend to adding the two labels to namespaces.
+
+Do the steps below yourself when:
+
+- users cannot create projects on your cluster (self-provisioning disabled): create their
+  namespaces with [step 3](#3-onboard-a-user), otherwise their bookings are refused with
+  `user_namespace_missing`;
+- you manage Kueue objects with GitOps: set `kueue.manageBaseline=false` and declare steps 1–2
+  in Git;
+- you want a different namespace name: set `userNamespaces.template`, e.g. `{username}` or
+  `{username}-gpu`.
 
 Why it is shaped this way: [Kueue & Quota Model](KUEUE_QUOTA_MODEL.md).
 
@@ -88,10 +103,11 @@ its quota equal to the discovered capacity minus active reservations. Check it w
 
 ## 3. Onboard a user
 
-Bookings go to the namespace **`user-<username>`**: the OpenShift username, lowercased, with
-any `@domain` removed and other characters replaced by `-` (`Alice.Smith@example.com` →
-`user-alice.smith`). The plugin does not create it: a booking for a user without this namespace
-is saved, but nobody can run workloads against it.
+Bookings go to the namespace **`user-<username>`** (`userNamespaces.template`): the OpenShift
+username, lowercased, with any `@domain` removed and other characters replaced by `-`
+(`Alice.Smith@example.com` → `user-alice-smith`). With `userNamespaces.provision=true` the
+plugin creates it at the first booking when the user is allowed to create projects; otherwise
+create it as below, or the booking is refused with `user_namespace_missing`.
 
 ```bash
 USERNAME=alice
@@ -139,7 +155,8 @@ done
 ## 4. Shared namespaces (system bookings)
 
 A team or model-serving namespace can hold *system bookings*, made by a cluster admin or by any
-admin of that namespace. Prepare it like a user namespace, keeping its existing name:
+admin of that namespace. It must exist; with `userNamespaces.provision=true` the plugin labels it
+and adds the `default` LocalQueue at the first booking. To prepare it yourself:
 
 ```bash
 NS=shared-models

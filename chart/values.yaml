@@ -59,6 +59,19 @@ kueue:
   syncEnabled: true
   syncIntervalSeconds: 30
   bookingDays: 7
+  # Create the GPU ResourceFlavor and the `unreserved` ClusterQueue when they
+  # do not exist. Existing objects (e.g. managed by GitOps) are never modified.
+  manageBaseline: true
+
+# Namespaces user bookings apply to
+userNamespaces:
+  # Namespace name; {username} is the OpenShift username, lowercased, with any
+  # @domain removed and other characters replaced by "-".
+  template: "user-{username}"
+  # Create a missing user namespace at booking time (as the user, through a
+  # ProjectRequest), and add the Kueue/dashboard labels and a `default`
+  # LocalQueue to namespaces the plugin books into.
+  provision: true
 
 gpuDiscovery:
   enabled: true
@@ -111,6 +124,11 @@ bff:
     enabled: false
   rbac:
     create: true
+  # ValidatingAdmissionPolicy that only lets the backend add the
+  # kueue.openshift.io/managed and opendatahub.io/dashboard labels to
+  # namespaces (requires OpenShift 4.17+ / Kubernetes 1.30+).
+  namespaceGuard:
+    enabled: true
   serviceAccount:
     create: true
     annotations: {}

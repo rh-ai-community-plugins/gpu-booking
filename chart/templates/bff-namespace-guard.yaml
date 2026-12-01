@@ -1,0 +1,51 @@
+{{- if and .Values.bff.enabled .Values.bff.rbac.create .Values.bff.namespaceGuard.enabled }}
+{{- $sa := printf "system:serviceaccount:%s:%s" (include "gpu-booking.namespace" .) (include "gpu-booking.bffServiceAccountName" .) }}
+# The backend may patch namespaces (to label the ones it books into). This
+# policy limits it to adding the Kueue/dashboard labels: every other label and
+# all annotations must stay unchanged.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "gpu-booking.fullname" . }}-bff-namespace-guard
+  labels:
+    {{- include "gpu-booking.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bff
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["namespaces"]
+  matchConditions:
+    - name: gpu-booking-backend
+      expression: request.userInfo.username == {{ $sa | quote }}
+  validations:
+    - expression: >-
+        !has(object.metadata.labels) ||
+        object.metadata.labels.all(k,
+          k in ['kueue.openshift.io/managed', 'opendatahub.io/dashboard'] ||
+          (has(oldObject.metadata.labels) && k in oldObject.metadata.labels &&
+           oldObject.metadata.labels[k] == object.metadata.labels[k]))
+      message: The GPU Booking backend may only add the kueue.openshift.io/managed and opendatahub.io/dashboard labels.
+    - expression: >-
+        !has(oldObject.metadata.labels) ||
+        oldObject.metadata.labels.all(k, has(object.metadata.labels) && k in object.metadata.labels)
+      message: The GPU Booking backend may not remove namespace labels.
+    - expression: >-
+        has(object.metadata.annotations) == has(oldObject.metadata.annotations) &&
+        (!has(object.metadata.annotations) || object.metadata.annotations == oldObject.metadata.annotations)
+      message: The GPU Booking backend may not change namespace annotations.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "gpu-booking.fullname" . }}-bff-namespace-guard
+  labels:
+    {{- include "gpu-booking.labels" . | nindent 4 }}
+    app.kubernetes.io/component: bff
+spec:
+  policyName: {{ include "gpu-booking.fullname" . }}-bff-namespace-guard
+  validationActions: [Deny]
+{{- end }}

@@ -41,6 +41,9 @@ Common overrides (add `--set key=value`; full list in the [chart reference](#hel
 | `persistence.storageClass` | cluster default | No default storage class |
 | `bookingWindowDays` | `30` | How far ahead users can book |
 | `gpuDiscovery.enabled` | `true` | Set `false` to declare GPUs by hand in `gpuConfig` instead of discovering them from nodes |
+| `userNamespaces.template` | `user-{username}` | Book into differently named user namespaces, e.g. `{username}` |
+| `userNamespaces.provision` | `true` | Set `false` if you create user namespaces, labels and LocalQueues yourself |
+| `kueue.manageBaseline` | `true` | Set `false` if the ResourceFlavor and `unreserved` ClusterQueue come from GitOps |
 
 ## 2. Register the plugin with the dashboard
 
@@ -112,10 +115,11 @@ oc set env deployment/rhods-dashboard -n redhat-ods-applications --list \
 
 Open the dashboard: **GPU Booking** appears in the sidebar.
 
-## 5. Configure GPU queues and user namespaces
+## 5. Kueue and user namespaces
 
-The plugin is running, but bookings only take effect once Kueue and the user namespaces are
-prepared: **[Configure GPU Queues and User Namespaces](../setup/CONFIGURE.md)**.
+With the default values the plugin creates the missing Kueue baseline and user namespaces itself.
+Check [Configure GPU Queues and User Namespaces](../setup/CONFIGURE.md) if users cannot create
+projects on your cluster, if you manage Kueue with GitOps, or to verify a first booking.
 
 ---
 
@@ -168,6 +172,8 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 - `gpu-booking-user` and `gpu-booking-admin` ClusterRoles, for people
 - `gpu-booking-data` PVC: the SQLite booking database
 - `gpu-booking-gpu-config` ConfigMap, only when `gpuDiscovery.enabled=false`
+- `gpu-booking-bff-namespace-guard` ValidatingAdmissionPolicy and binding, unless
+  `bff.namespaceGuard.enabled=false`
 
 ### Frontend values
 
@@ -195,6 +201,7 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `bff.service.port` | `3000` | Backend Service port |
 | `bff.tls.enabled` | `false` | Use an OpenShift serving cert for backend TLS |
 | `bff.rbac.create` | `true` | Create the ClusterRole/ClusterRoleBinding for the backend SA |
+| `bff.namespaceGuard.enabled` | `true` | ValidatingAdmissionPolicy limiting the backend to adding the Kueue/dashboard labels to namespaces (OpenShift 4.17+) |
 | `bff.resources.requests.cpu` | `100m` | Backend CPU request |
 | `bff.resources.requests.memory` | `256Mi` | Backend memory request |
 | `bff.resources.limits.cpu` | `500m` | Backend CPU limit |
@@ -214,6 +221,9 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `kueue.bookingDays` | `7` | Days of Kueue workload history to sync |
 | `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`) |
 | `gpuDiscovery.intervalSeconds` | `600` | Discovery re-scan interval (seconds) |
+| `kueue.manageBaseline` | `true` | Create the GPU ResourceFlavor and `unreserved` ClusterQueue when missing |
+| `userNamespaces.template` | `user-{username}` | User booking namespace name; `{username}` is the sanitized OpenShift username |
+| `userNamespaces.provision` | `true` | Create missing user namespaces (as the user) and add Kueue labels + `default` LocalQueue |
 | `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
 | `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off |
 

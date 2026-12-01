@@ -57,6 +57,12 @@ spec:
               value: {{ .Values.gpuDiscovery.enabled | quote }}
             - name: GPU_DISCOVERY_INTERVAL
               value: {{ .Values.gpuDiscovery.intervalSeconds | quote }}
+            - name: USER_NAMESPACE_TEMPLATE
+              value: {{ .Values.userNamespaces.template | quote }}
+            - name: NAMESPACE_PROVISIONING
+              value: {{ .Values.userNamespaces.provision | quote }}
+            - name: KUEUE_MANAGE_BASELINE
+              value: {{ .Values.kueue.manageBaseline | quote }}
             {{- if .Values.bff.tls.enabled }}
             - name: TLS_CERT_FILE
               value: /var/serving-cert/tls.crt

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
@@ -21,6 +23,37 @@ var namespaceExistsFn = func(ns string) (bool, error) {
 		return true, nil
 	}
 	return kube.NamespaceExists(ns)
+}
+
+// ensureUserNamespaceFn makes sure the namespace a user booking applies to
+// exists, creating it as the user (ProjectRequest) when provisioning is on.
+// Returns an error message and HTTP status on failure, or "" on success.
+// Skipped without a Kubernetes client (local development). Overridden in tests.
+var ensureUserNamespaceFn = func(r *http.Request, user *UserInfo) (string, int) {
+	if !kube.K8sAvailable() {
+		return "", 0
+	}
+	ns := kube.UserNamespace(user.Username)
+	exists, err := kube.NamespaceExists(ns)
+	if err != nil {
+		slog.Error("user namespace check failed", "namespace", ns, "error", err)
+		return "namespace_check_failed", http.StatusInternalServerError
+	}
+	if exists {
+		return "", 0
+	}
+	if !kube.NamespaceProvisioning {
+		return "user_namespace_missing", http.StatusBadRequest
+	}
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if err := kube.CreateUserProject(ns, token); err != nil {
+		if errors.Is(err, kube.ErrNamespaceCreateForbidden) {
+			return "user_namespace_missing", http.StatusBadRequest
+		}
+		slog.Error("user namespace creation failed", "namespace", ns, "error", err)
+		return "namespace_create_failed", http.StatusInternalServerError
+	}
+	return "", 0
 }
 
 // validateSystemBookingTarget validates a system booking target namespace and
@@ -125,11 +158,7 @@ func GetBookings(w http.ResponseWriter, r *http.Request) {
 		utcEnd := base.Add(time.Duration((float64(b.EndHour) - b.UtcOffset) * float64(time.Hour)))
 		if !now.Before(utcStart) && now.Before(utcEnd) {
 			if _, ok := activeRes[b.User]; !ok {
-				if b.BookingType == database.BookingTypeSystem {
-					activeRes[b.User] = "system-" + b.User
-				} else {
-					activeRes[b.User] = "user-" + b.User
-				}
+				activeRes[b.User] = kube.ReservationCQName(b.User, b.BookingType == database.BookingTypeSystem)
 			}
 		}
 	}
@@ -176,6 +205,9 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
+		HttpError(w, status, msg)
+		return
 	}
 
 	if req.SlotType != database.SlotTypeFull {
@@ -452,6 +484,9 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
+		HttpError(w, status, msg)
+		return
 	}
 
 	if req.StartDate == "" || req.EndDate == "" || len(req.Resources) == 0 {

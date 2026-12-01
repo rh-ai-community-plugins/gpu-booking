@@ -381,6 +381,11 @@ func TestNamespaceForCQ(t *testing.T) {
 		t.Errorf("namespaceForCQ(user CQ) = %q, want user-alice", got)
 	}
 
+	// User CQ: namespace from the namespace label (custom name template)
+	if got := namespaceForCQ("alice-gpu", map[string]string{labelNamespace: "alice-gpu"}); got != "alice-gpu" {
+		t.Errorf("namespaceForCQ(user CQ, label) = %q, want alice-gpu", got)
+	}
+
 	// System CQ: namespace from the namespace label
 	if got := namespaceForCQ("system-maas", map[string]string{labelNamespace: "demo-maas"}); got != "demo-maas" {
 		t.Errorf("namespaceForCQ(system CQ, label) = %q, want demo-maas", got)
@@ -404,6 +409,7 @@ func TestSanitizeK8sName(t *testing.T) {
 		"User@EXAMPLE.com":         "user",
 		"a_b":                      "a-b",
 		"-weird-":                  "weird",
+		"Alice.Smith@example.com":  "alice-smith",
 	}
 	for in, want := range cases {
 		if got := sanitizeK8sName(in); got != want {

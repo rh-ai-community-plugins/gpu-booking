@@ -26,26 +26,13 @@ oc create clusterrolebinding gpu-booking-admins --clusterrole=gpu-booking-admin 
 oc create clusterrolebinding gpu-booking-users  --clusterrole=gpu-booking-user  --group=<gpu-users-group>
 ```
 
-**4. Prepare Kueue (once).** Create a GPU ResourceFlavor and the shared `unreserved`
-ClusterQueue: [Configure, steps 1–2](docs/setup/CONFIGURE.md#1-create-the-gpu-resourceflavor).
+**4. Kueue and user namespaces: nothing to do by default.** The plugin creates the GPU
+ResourceFlavor and the shared `unreserved` ClusterQueue if they are missing, creates each user's
+`user-<username>` namespace at their first booking (as the user), and adds the Kueue labels and
+`default` LocalQueue it needs. If users cannot create projects on your cluster, or you manage
+Kueue with GitOps, see [Configure GPU queues and user namespaces](docs/setup/CONFIGURE.md).
 
-**5. Onboard each user.** Bookings go to the namespace `user-<username>`, which you create:
-
-```bash
-oc create namespace user-alice
-oc label namespace user-alice opendatahub.io/dashboard=true kueue.openshift.io/managed=true
-oc adm policy add-role-to-user admin alice -n user-alice
-oc apply -n user-alice -f - <<'EOF'
-apiVersion: kueue.x-k8s.io/v1beta1
-kind: LocalQueue
-metadata:
-  name: default
-spec:
-  clusterQueue: unreserved
-EOF
-```
-
-**6. Use it.** Reload the dashboard after about two minutes: **GPU Booking** is in the sidebar.
+**5. Use it.** Reload the dashboard after about two minutes: **GPU Booking** is in the sidebar.
 Book a GPU as `alice`, then check that `oc get clusterqueue user-alice` exists. Troubleshooting
 and the full checks: [Configure, step 6](docs/setup/CONFIGURE.md#6-verify).
 
