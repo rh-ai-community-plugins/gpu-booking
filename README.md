@@ -70,7 +70,18 @@ See `make help` for all targets.
 
 CI ([.github/workflows/ci.yaml](.github/workflows/ci.yaml)) validates every pull request, pushes
 `latest` images to Quay on each merge to `main`, and publishes versioned images plus the Helm chart
-on a `vX.Y.Z` tag. To cut a release:
+on a `vX.Y.Z` tag. It needs the `QUAY_USERNAME` and `QUAY_PASSWORD` repository secrets (a Quay robot
+account with write access to `gpu-booking`, `gpu-booking-bff` and `gpu-booking-chart`).
+
+To test a pull request on a cluster, add the `push-images` label to it: CI pushes both images tagged
+`pr-<number>` (and again on each new commit). Install the chart from the PR's checkout:
+
+```bash
+helm upgrade --install gpu-booking chart/ --namespace cp-gpu-booking --create-namespace \
+  --set image.tag=pr-<number> --set bff.image.tag=pr-<number>
+```
+
+To cut a release:
 
 ```bash
 npm version X.Y.Z --no-git-tag-version && node scripts/sync-chart-version.js

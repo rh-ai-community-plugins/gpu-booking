@@ -92,7 +92,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - GitHub Actions CI: validates pull requests, pushes `latest` images to Quay from `main`,
-  and publishes versioned images and the Helm chart on `vX.Y.Z` tags.
+  and publishes versioned images and the Helm chart on `vX.Y.Z` tags. Labeling a pull request
+  `push-images` pushes its images tagged `pr-<number>` for testing on a cluster.
 - Namespace administrators (users who can create RoleBindings in a namespace) can now
   create system bookings for that namespace, not only cluster administrators. The backend
   checks this with a SubjectAccessReview that honors group memberships. Creators see their
