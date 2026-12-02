@@ -32,8 +32,11 @@ install:
   helm:
     chart_path: chart/
     registry: oci://quay.io/rh-ai-community-plugins/gpu-booking-chart  # [PLUGIN-SPECIFIC]
-  prerequisites: []
-  instructions: https://github.com/rh-ai-community-plugins/gpu-booking/blob/main/docs/deployment  # [PLUGIN-SPECIFIC]
+  prerequisites:
+    - OpenShift 4.17 or later
+    - Kueue operator installed, with Kueue set to Unmanaged in the DataScienceCluster
+    - GPU nodes with Node Feature Discovery and the NVIDIA GPU operator
+  instructions: https://github.com/rh-ai-community-plugins/gpu-booking/blob/main/docs/deployment/OPENSHIFT_DEPLOY.md  # [PLUGIN-SPECIFIC]
 
 # --- Dashboard integration (required) ---
 remote:

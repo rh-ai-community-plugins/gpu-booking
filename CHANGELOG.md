@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-02
+
 ### Added
 
 - Three admin switches hide namespaces, users or descriptions from non-admins in the booking
@@ -48,7 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   namespace patch to adding those two labels.
 - `userNamespaces.template` chart value (default `user-{username}`) to name user booking
   namespaces.
-
 - `flavorName` in the static GPU config (`gpuConfig.flavorName` chart value, default `h200`):
   the Kueue ResourceFlavor used when GPU discovery is off. It was hard-coded to `h200` before.
 - Book for any project you administer: the booking dialog has a **Book for** selector listing
@@ -57,6 +58,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a new `GET /api/namespaces` endpoint, which lists projects with the user's own token and
   checks at most 50 of them per request (`"truncated": true` and a note in the dialog beyond
   that).
+- GitHub Actions CI: validates pull requests, pushes `latest` images to Quay from `main`,
+  and publishes versioned images and the Helm chart on `vX.Y.Z` tags. Labeling a pull request
+  `push-images` pushes its images tagged `pr-<number>` for testing on a cluster.
+- Namespace administrators (users who can create RoleBindings in a namespace) can now
+  create system bookings for that namespace, not only cluster administrators. The backend
+  checks this with a SubjectAccessReview that honors group memberships. Creators see their
+  system bookings under **My Bookings** and can cancel them; any administrator of the
+  target namespace and cluster administrators can delete them too.
+  ([#3](https://github.com/rh-ai-community-plugins/gpu-booking/pull/3))
+- Cluster prerequisites, RBAC and Kueue quota model documentation, in `docs/setup/` and
+  in the in-app help.
+  ([#2](https://github.com/rh-ai-community-plugins/gpu-booking/pull/2))
 
 ### Changed
 
@@ -74,9 +87,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   starts). `GET /api/namespaces` returns `needsKueueLabel` for such projects.
 - The **Admin** menu entry is only shown to OpenShift AI administrators (cluster admins included).
 - When the user's own namespace does not exist and they may not create projects, the booking
-  dialog says so and only offers the projects they administer, instead of failing on submit with
-  `user_namespace_missing`. `GET /api/namespaces` then leaves it out and returns its name as
-  `missingNamespace`.
+  dialog says so and only offers the projects they administer. `GET /api/namespaces` then leaves
+  it out and returns its name as `missingNamespace`.
 - `POST /api/bookings/bulk` now rejects dates outside the booking window (`invalid_date`), like
   single bookings.
 - **Breaking on clusters with several GPU models.** Bookings are keyed `<model>/<resource>`
@@ -108,7 +120,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   create (for example a namespace named `unreserved`) are refused with a conflict error, and
   the reservation sync never applies over such a queue. Reservations the sync could not apply
   are no longer subtracted from the `unreserved` cohort.
-
 - Labels on plugin-managed Kueue ClusterQueues, LocalQueues and HardwareProfiles now use the
   `gpubooking.openshift.io/` prefix instead of `rhai-tmm.dev/` (`until`, `namespace`,
   `draining`, `drain-start`). Active reservations are relabeled on the next sync; objects
@@ -117,8 +128,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   then the `openshift.io/requester` annotation, then the namespace name. The legacy
   `rhai-tmm.dev/owner` label is still read.
 - Go module path is now `github.com/rh-ai-community-plugins/gpu-booking`.
-- Documentation drops the site-specific `kueue-managed` namespace label and no longer claims
-  the plugin creates user namespaces.
+- Documentation drops the site-specific `kueue-managed` namespace label.
 - Installation docs rewritten as step-by-step commands: a README quick start, a reworked
   install guide (registration script that keeps other plugins, upgrade, uninstall), a new
   [Configure GPU Queues and User Namespaces](docs/setup/CONFIGURE.md) guide, and a check-first
@@ -130,8 +140,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in one transaction, or kept (`replaceId` in `POST /api/bookings/bulk`).
 - When only part of a booking could be made, the booking page now lists what is missing.
 - **Cancel All** leaves out bookings on past dates.
-- The booking grid below the calendar (who booked what, Edit/Cancel, Reserve/Override) was hidden
-  on clusters whose GPU types are keyed per model: the page kept the fallback type selected.
 - Kueue auto-booking IDs no longer collide between GPU models or MIG sizes in one namespace
   (`kueue_<namespace>_<type>_s<slot>_<date>`); existing auto-bookings are renamed on the next
   sync.
@@ -153,36 +161,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or an email domain).
 - Every plugin-created ClusterQueue now records its namespace in a label, so cleanup finds the
   right namespace with any namespace name template.
+- The backend ServiceAccount now has `create` permission on
+  `infrastructure.opendatahub.io/hardwareprofiles`, which it needs to create reserved
+  HardwareProfiles (Helm chart ClusterRole and `plugin.yaml` RBAC).
+  ([#1](https://github.com/rh-ai-community-plugins/gpu-booking/pull/1))
 
 ### Removed
 
 - `SKILLS_DATA_DIR` environment variable (use `DB_PATH`).
 - Argo CD annotations on plugin-created LocalQueues, and the
   `gpu-config-plugin.openshift.io/managed` ResourceFlavor preference in GPU discovery.
-
-## [0.2.0] - 2026-12-01
-
-### Added
-
-- GitHub Actions CI: validates pull requests, pushes `latest` images to Quay from `main`,
-  and publishes versioned images and the Helm chart on `vX.Y.Z` tags. Labeling a pull request
-  `push-images` pushes its images tagged `pr-<number>` for testing on a cluster.
-- Namespace administrators (users who can create RoleBindings in a namespace) can now
-  create system bookings for that namespace, not only cluster administrators. The backend
-  checks this with a SubjectAccessReview that honors group memberships. Creators see their
-  system bookings under **My Bookings** and can cancel them; any administrator of the
-  target namespace and cluster administrators can delete them too.
-  ([#3](https://github.com/rh-ai-community-plugins/gpu-booking/pull/3))
-- Cluster prerequisites, RBAC and Kueue quota model documentation, in `docs/setup/` and
-  in the in-app help.
-  ([#2](https://github.com/rh-ai-community-plugins/gpu-booking/pull/2))
-
-### Fixed
-
-- The backend ServiceAccount now has `create` permission on
-  `infrastructure.opendatahub.io/hardwareprofiles`, which it needs to create reserved
-  HardwareProfiles (Helm chart ClusterRole and `plugin.yaml` RBAC).
-  ([#1](https://github.com/rh-ai-community-plugins/gpu-booking/pull/1))
 
 ## [0.1.0] - 2026-10-03
 
@@ -192,5 +180,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   frontend), Go backend with SQLite persistence and Kueue integration, and Helm chart.
 
 [Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...HEAD
-[0.2.0]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.1.0...v0.2.0
+[0.2.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.1.0

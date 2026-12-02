@@ -342,7 +342,7 @@ booking for a namespace whose name is already used by such a ClusterQueue (e.g. 
 named `unreserved`) is refused with a conflict error, and the sync does not apply (nor subtract
 from the cohort) a reservation it could not create.
 
-**Upgrading from 0.2.x:** system bookings used `system-<namespace>` ClusterQueues. Kueue finds
+**Upgrading from 0.1.x:** system bookings used `system-<namespace>` ClusterQueues. Kueue finds
 an admitted workload's ClusterQueue through its LocalQueue, so the old queue is drained
 *before* the namespace's `reserved` LocalQueue moves:
 
