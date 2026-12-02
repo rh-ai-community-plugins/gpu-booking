@@ -58,7 +58,7 @@ There is no free unit for the resource types and dates you requested. Try choosi
 
 There are a few reasons this can happen:
 
-- **Past booking** -- bookings on past dates have no **Cancel** button in the grid (**Cancel All** still removes yours of the last 7 days)
+- **Past booking** -- bookings on past dates have no **Cancel** button in the grid, and **Cancel All** leaves them out
 - **Not your booking** -- you can only cancel bookings you created; a project's administrators can also cancel its bookings through the API
 - **Consumed booking** -- auto-bookings from Kueue cannot be cancelled by normal users. Use the **Override** button to replace it with your own reserved booking, or ask an administrator
 - **In use outside Kueue** -- the GPU frees up when the pod holding it stops
@@ -69,7 +69,7 @@ Click **My Bookings**, then click the **Cancel All (N)** button that appears. To
 
 ### Can I edit a booking?
 
-Yes. Click **Edit** on your booking in the grid (bookings for a project cannot be edited: cancel and book again). The booking modal opens pre-filled with the existing booking details. After saving, the old booking is cancelled, then a new one is created with the updated settings.
+Yes. Click **Edit** on your booking in the grid (bookings for a project cannot be edited: cancel and book again). The booking modal opens pre-filled with the existing booking details. Saving replaces the booking only if everything you ask for can be booked; otherwise it stays as it was.
 
 ### My booking disappeared
 

@@ -57,11 +57,14 @@ export interface BulkBookingRequest {
   targetNamespace?: string;
   // resource -> unit tried first on each date (the grid cell clicked)
   preferredSlots?: Record<string, number>;
+  // the user's own booking being edited: replaced only if everything can be booked
+  replaceId?: string;
 }
 
 export interface BulkBookingResponse {
   bookings: Booking[];
-  errors: string[];
+  // what could not be booked, null when everything was
+  errors: string[] | null;
 }
 
 export const createBulkBooking = (data: BulkBookingRequest) =>

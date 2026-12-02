@@ -9,6 +9,7 @@ import {
   formatHour,
   getUtcOffsetHours,
   isPastDate,
+  isCancellable,
   buildGpuEquivalentMap,
   totalGpuEquivalents,
   gpuModelSummary,
@@ -275,6 +276,19 @@ describe('getUtcOffsetHours', () => {
     const date = new Date(2025, 5, 15);
     const expected = -date.getTimezoneOffset() / 60;
     expect(getUtcOffsetHours('2025-06-15')).toBe(expected);
+  });
+});
+
+describe('isCancellable', () => {
+  const own = { user: 'alice', email: '', source: 'reserved', date: todayStr() };
+  it('keeps own bookings and project bookings the user created, from today on', () => {
+    expect(isCancellable(own, 'alice')).toBe(true);
+    expect(isCancellable({ ...own, user: 'team-a', email: 'alice' }, 'alice')).toBe(true);
+  });
+  it('leaves out past dates, other users and consumed bookings', () => {
+    expect(isCancellable({ ...own, date: '2020-01-01' }, 'alice')).toBe(false);
+    expect(isCancellable({ ...own, user: 'bob' }, 'alice')).toBe(false);
+    expect(isCancellable({ ...own, source: 'consumed' }, 'alice')).toBe(false);
   });
 });
 

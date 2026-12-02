@@ -176,7 +176,9 @@ const BookingModal: React.FC<BookingModalProps> = ({
       setError(
         message === 'user_namespace_missing'
           ? 'Your namespace does not exist and cannot be created for you. Ask an administrator to create it.'
-          : message,
+          : editBooking && message === 'no_slots_available'
+            ? 'Not enough free units for these changes. Your reservation is unchanged.'
+            : message,
       );
       setSubmitting(false);
     }

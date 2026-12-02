@@ -528,9 +528,17 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		// PreferredSlots maps a resource to the unit tried first on each date
 		// (the grid cell the dialog was opened from).
 		PreferredSlots map[string]int `json:"preferredSlots"`
+		// ReplaceID is the user's own booking this request edits: it is replaced
+		// only if everything requested can be booked.
+		ReplaceID string `json:"replaceId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		HttpError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	if req.ReplaceID != "" && !IsValidBookingID(req.ReplaceID) {
+		HttpError(w, http.StatusBadRequest, "invalid_id")
 		return
 	}
 
@@ -621,6 +629,23 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+
+	// Edit: free the original's unit first, in the same transaction.
+	if req.ReplaceID != "" {
+		res, err := tx.ExecContext(ctx,
+			"DELETE FROM bookings WHERE id = ? AND user = ? AND source = ? AND booking_type = ?",
+			req.ReplaceID, user.Username, database.SourceReserved, database.BookingTypeUser,
+		)
+		if err != nil {
+			HttpError(w, http.StatusInternalServerError, "database_error")
+			slog.Error("failed to delete the edited booking", "bookingId", req.ReplaceID, "error", err)
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			HttpError(w, http.StatusNotFound, "not_found")
+			return
+		}
+	}
 
 	var created []database.Booking
 	var errors []string
@@ -784,7 +809,8 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if len(created) == 0 && len(errors) > 0 {
+	// An edit is all or nothing; a new booking keeps the units it got.
+	if len(errors) > 0 && len(created) == 0 || req.ReplaceID != "" && (len(errors) > 0 || len(created) == 0) {
 		// Rollback is handled by defer
 		JsonResponseStatus(w, http.StatusConflict, map[string]any{"error": "no_slots_available", "details": errors})
 		return
@@ -796,7 +822,7 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("AUDIT: bulk booking created", "user", user.Username, "created_count", len(created), "error_count", len(errors), "start_date", req.StartDate, "end_date", req.EndDate, "bookingType", bookingType, "remote_addr", r.RemoteAddr)
+	slog.Info("AUDIT: bulk booking created", "user", user.Username, "created_count", len(created), "error_count", len(errors), "replaced", req.ReplaceID, "start_date", req.StartDate, "end_date", req.EndDate, "bookingType", bookingType, "remote_addr", r.RemoteAddr)
 
 	JsonResponseStatus(w, http.StatusCreated, map[string]any{
 		"bookings": created,

@@ -1094,3 +1094,99 @@ func TestAdminDeleteBookingExternalRefused(t *testing.T) {
 		t.Error("external row deleted")
 	}
 }
+
+func bulkEdit(t *testing.T, user *UserInfo, id, date string, count int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"resources":{"nvidia.com/gpu":%d},"startDate":"%s","endDate":"%s","description":"edited","startHour":0,"endHour":24,"replaceId":"%s"}`, count, date, date, id)
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), user))
+	return w
+}
+
+func insertReserved(t *testing.T, id, owner, email string, slot int, date, bookingType string) {
+	t.Helper()
+	if _, err := database.DB().Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id, owner, email, "nvidia.com/gpu", slot, date, "full", "now", database.SourceReserved, "", 0, 24, 0, bookingType,
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countBookings(t *testing.T, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := database.DB().QueryRow("SELECT COUNT(*) FROM bookings WHERE "+where, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestBulkBookingHandlerEdit(t *testing.T) {
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+
+	t.Run("replaces the booking on a full day", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		for i := 1; i < 8; i++ {
+			insertReserved(t, fmt.Sprintf("booking-%d", i+1), "alice", "", i, date, database.BookingTypeUser)
+		}
+		if w := bulkEdit(t, testUser(), "booking-1", date, 1); w.Code != http.StatusCreated {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 0 || countBookings(t, "user = 'testuser' AND description = 'edited'") != 1 {
+			t.Error("original not replaced by the edited booking")
+		}
+	})
+
+	t.Run("keeps the original when not everything fits", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		for i := 1; i < 7; i++ {
+			insertReserved(t, fmt.Sprintf("booking-%d", i+1), "alice", "", i, date, database.BookingTypeUser)
+		}
+		// 2 units free once the original is released
+		if w := bulkEdit(t, testUser(), "booking-1", date, 3); w.Code != http.StatusConflict {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 1 || countBookings(t, "user = 'testuser'") != 1 {
+			t.Error("original booking changed by a refused edit")
+		}
+	})
+
+	t.Run("keeps the original when nothing is requested", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		if w := bulkEdit(t, testUser(), "booking-1", date, 0); w.Code != http.StatusConflict {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 1 {
+			t.Error("original booking removed")
+		}
+	})
+
+	t.Run("refuses bookings that are not the user's own", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "alice", "", 0, date, database.BookingTypeUser)
+		insertReserved(t, "booking-2", "team-a", "testuser", 1, date, database.BookingTypeSystem)
+		insertReserved(t, "booking-3", "testuser", "", 2, date, database.BookingTypeUser)
+		insertReserved(t, "booking-4", "testuser", "", 3, date, database.BookingTypeSystem)
+		if _, err := database.DB().Exec("UPDATE bookings SET source = ? WHERE id = 'booking-3'", database.SourceConsumed); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			id   string
+			user *UserInfo
+		}{{"booking-3", testUser()}, {"booking-4", testUser()}, {"booking-1", testUser()}, {"booking-1", testAdmin()}, {"booking-2", testUser()}, {"booking-9", testUser()}} {
+			if w := bulkEdit(t, tc.user, tc.id, date, 1); w.Code != http.StatusNotFound {
+				t.Errorf("%s by %s: status = %d, want 404", tc.id, tc.user.Username, w.Code)
+			}
+		}
+		if countBookings(t, "1 = 1") != 4 {
+			t.Error("bookings changed by refused edits")
+		}
+		if w := bulkEdit(t, testUser(), "bad id", date, 1); w.Code != http.StatusBadRequest {
+			t.Errorf("invalid id: status = %d, want 400", w.Code)
+		}
+	})
+}

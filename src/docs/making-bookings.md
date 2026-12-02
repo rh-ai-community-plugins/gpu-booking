@@ -91,7 +91,7 @@ To modify an existing reservation:
 3. Adjust the dates, hours, resources, or description as needed
 4. Click **Save Changes**
 
-Under the hood, editing cancels the original booking and then creates a new one. This allows you to change any aspect of the booking including the resource type, dates, and hours. If the new booking is refused, the original one is already cancelled.
+You can change any aspect of the booking including the resource type, dates, and hours. The original booking is replaced only if everything you ask for can be booked; otherwise it stays as it was.
 
 Bookings for a project have no **Edit** button: cancel and book again.
 
@@ -127,7 +127,7 @@ When you have many bookings across multiple dates and resource types, you can ca
 
 ![images/my-bookings-cancel-all.png](images/my-bookings-cancel-all.png)
 
-2. The **Cancel All (N)** button appears showing the total count of your reserved bookings across all selected resource types, those of the last 7 days included
+2. The **Cancel All (N)** button appears showing the total count of your reserved bookings from today on, across all selected resource types
 
 ### Filtering by resource type
 
@@ -194,7 +194,7 @@ If a booking operation fails, the error appears in the booking dialog, or in a b
 | Error | Meaning |
 |-------|---------|
 | `slot_taken` | Returned by the single-booking API when the unit is reserved or in use outside Kueue on that date. The booking dialog uses another free unit instead. |
-| `no_slots_available` | No free unit for the requested resources and dates. Try different dates or another resource. When only some units are free, those are booked without an error: check the grid. |
+| `no_slots_available` | No free unit for the requested resources and dates. Try different dates or another resource. When only some units are free, a new booking gets those and the page shows a warning listing what is missing; an edit is refused and the original booking is kept. |
 | `invalid_date`, `invalid_date_range` | A date is in the past or beyond the booking window, or the end date is before the start date. |
 | `consumed_booking` | You tried to cancel a Kueue auto-booking. Use the Override button instead, or contact an admin. |
 | `external_booking` | You tried to cancel a GPU in use outside Kueue. It frees up when the pod holding it stops. |

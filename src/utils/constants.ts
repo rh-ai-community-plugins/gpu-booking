@@ -188,6 +188,11 @@ export function isPastDate(dateStr: string): boolean {
   return date < today;
 }
 
+/** A reserved booking of the user, or created by them for a project, that is not over (past dates are read-only). */
+export function isCancellable(b: Pick<Booking, 'user' | 'email' | 'source' | 'date'>, currentUser: string): boolean {
+  return (b.user === currentUser || b.email === currentUser) && b.source === 'reserved' && !isPastDate(b.date);
+}
+
 export function getUtcOffsetHours(dateStr: string): number {
   const [y, m, d] = dateStr.split('-').map(Number);
   return -new Date(y, m - 1, d).getTimezoneOffset() / 60;

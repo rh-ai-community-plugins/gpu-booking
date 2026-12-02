@@ -27,6 +27,7 @@ import {
   Booking,
   todayStr,
   gpuModelSummary,
+  isCancellable,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
 import CalendarGrid from './CalendarGrid';
@@ -44,6 +45,8 @@ const BookingPage: React.FC = () => {
 
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  // What the last booking could not get
+  const [notBooked, setNotBooked] = React.useState<string[]>([]);
   const [selectedResources, setSelectedResources] = React.useState<string[]>([]);
   const [confirmCancelId, setConfirmCancelId] = React.useState<string | null>(null);
   const [showBookingModal, setShowBookingModal] = React.useState(false);
@@ -158,13 +161,12 @@ const BookingPage: React.FC = () => {
     utcOffset: number,
     targetNamespace?: string,
   ) => {
-    if (editBooking) {
-      await cancelBooking(editBooking.id);
-    }
+    setNotBooked([]);
     // Book the clicked unit first (e.g. the consumed slot being overridden).
     const preferredSlots =
       reserveInit && resources[reserveInit.resource] ? { [reserveInit.resource]: reserveInit.slotIndex } : undefined;
-    await createBulkBooking({ resources, startDate, endDate, description, startHour, endHour, utcOffset, targetNamespace, preferredSlots });
+    const { errors } = await createBulkBooking({ resources, startDate, endDate, description, startHour, endHour, utcOffset, targetNamespace, preferredSlots, replaceId: editBooking?.id });
+    setNotBooked(errors ?? []);
     closeBookingModal();
     await fetchBookings();
   };
@@ -206,7 +208,7 @@ const BookingPage: React.FC = () => {
   const handleCancelAll = async () => {
     if (!currentUser) return;
     const ids = bookings
-      .filter((b) => (b.user === currentUser || b.email === currentUser) && b.source === 'reserved' && selectedResources.includes(b.resource))
+      .filter((b) => isCancellable(b, currentUser) && selectedResources.includes(b.resource))
       .map((b) => b.id);
     if (ids.length === 0) return;
     setCancellingAll(true);
@@ -223,9 +225,7 @@ const BookingPage: React.FC = () => {
 
   const cancelAllCount = React.useMemo(() => {
     if (!currentUser) return 0;
-    return bookings.filter(
-      (b) => (b.user === currentUser || b.email === currentUser) && b.source === 'reserved' && selectedResources.includes(b.resource),
-    ).length;
+    return bookings.filter((b) => isCancellable(b, currentUser) && selectedResources.includes(b.resource)).length;
   }, [bookings, currentUser, selectedResources]);
 
   const handleContextMenu = (dateStr: string, e: React.MouseEvent) => {
@@ -341,6 +341,19 @@ const BookingPage: React.FC = () => {
               actionClose={<Button variant="plain" onClick={() => setError(null)}>&times;</Button>}
               style={{ marginBottom: '16px' }}
             />
+          )}
+
+          {notBooked.length > 0 && (
+            <Alert
+              variant="warning"
+              title="Some of the GPUs you requested could not be booked"
+              isInline
+              isLiveRegion
+              actionClose={<Button variant="plain" aria-label="Close" onClick={() => setNotBooked([])}>&times;</Button>}
+              style={{ marginBottom: '16px' }}
+            >
+              {notBooked.map((line) => <div key={line}>{line}</div>)}
+            </Alert>
           )}
 
           <GpuUsagePanel

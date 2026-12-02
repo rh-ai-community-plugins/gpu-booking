@@ -126,6 +126,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing a booking no longer loses it when the changes cannot be booked: the original is replaced
+  in one transaction, or kept (`replaceId` in `POST /api/bookings/bulk`).
+- When only part of a booking could be made, the booking page now lists what is missing.
+- **Cancel All** leaves out bookings on past dates.
 - The booking grid below the calendar (who booked what, Edit/Cancel, Reserve/Override) was hidden
   on clusters whose GPU types are keyed per model: the page kept the fallback type selected.
 - Kueue auto-booking IDs no longer collide between GPU models or MIG sizes in one namespace
