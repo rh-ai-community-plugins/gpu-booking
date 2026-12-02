@@ -106,8 +106,14 @@ oc create clusterrolebinding gpu-booking-users \
   --group=<gpu-users-group>
 ```
 
-Without an `admin` binding nobody sees the Admin Dashboard — the SubjectAccessReview returns
-`false` for every user.
+Without an `admin` binding only cluster admins can use the Admin Dashboard: the
+SubjectAccessReview returns `false` for every other user.
+
+The **Admin** menu entry is separate: the RHOAI dashboard shows it to its own administrators
+(the `adminGroups` of the `auth` resource, and cluster admins). An OpenShift AI administrator
+without the `gpu-booking-admin` role sees the entry but the page answers "Access Denied", so bind
+the role to your OpenShift AI admin groups too. A user with the role who is not an OpenShift AI
+administrator does not see the entry; `/gpu-booking/admin` still works for them.
 
 ## Recommended supporting roles
 

@@ -8,7 +8,7 @@
 
 The admin dashboard provides a centralised view of all bookings across the cluster, with tools to manage bookings, control Kueue reservation sync, and export or import the database.
 
-Admin access is determined by OpenShift RBAC -- users with the `gpubooking.openshift.io/bookings:admin` permission see the admin page in the console navigation. No separate login is required.
+Admin access is determined by OpenShift RBAC -- the **Admin** menu entry is shown to OpenShift AI administrators (cluster admins included), and using the page requires the `gpubooking.openshift.io/bookings:admin` permission. No separate login is required.
 
 ![images/admin-overview.png](images/admin-overview.png)
 

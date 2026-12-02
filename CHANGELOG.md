@@ -65,6 +65,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The dialog always shows **Book for**, and warns before booking for a project that is not yet
   managed by Kueue (the plugin adds the `kueue.openshift.io/managed` label when the reservation
   starts). `GET /api/namespaces` returns `needsKueueLabel` for such projects.
+- The **Admin** menu entry is only shown to OpenShift AI administrators (cluster admins included).
 - When the user's own namespace does not exist and they may not create projects, the booking
   dialog says so and only offers the projects they administer, instead of failing on submit with
   `user_namespace_missing`. `GET /api/namespaces` then leaves it out and returns its name as
