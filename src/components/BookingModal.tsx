@@ -273,7 +273,8 @@ const BookingModal: React.FC<BookingModalProps> = ({
                   aria-label="Book for"
                   style={{ maxWidth: '320px' }}
                 >
-                  {missingNamespace && (
+                  {/* not `missingNamespace &&`: FormSelect crashes on an empty string child */}
+                  {!!missingNamespace && (
                     <FormSelectOption
                       value=""
                       label={namespaces.length > 0 ? 'Select a project' : 'No project available'}
