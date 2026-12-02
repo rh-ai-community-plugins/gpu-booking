@@ -10,8 +10,6 @@ To book GPU resources, click **Reserve** on a free slot in the booking grid. The
 
 To book several days at once, select them in the calendar, then click **Book GPU** under the calendar.
 
-![images/make-booking.png](images/make-booking.png)
-
 <div class="alert alert-info">
   <strong>Tip</strong>
   <p>Select multiple dates first (Ctrl+click or Shift+click in the calendar), then click <strong>Book GPU</strong> under the calendar: the dialog books the continuous range from the first to the last selected date.</p>
@@ -32,8 +30,6 @@ To book several days at once, select them in the calendar, then click **Book GPU
 ### GPU equivalents
 
 The dialog shows a running total of GPU equivalents for your selection. A full GPU = 1.0 equivalent. MIG partitions are fractional, calculated from their memory relative to the full GPU.
-
-![images/gpu-equivalents.png](images/gpu-equivalents.png)
 
 ### Availability
 
@@ -95,8 +91,6 @@ You can change any aspect of the booking including the resource type, dates, and
 
 Bookings for a project have no **Edit** button: cancel and book again.
 
-![images/edit-button.png](images/edit-button.png)
-
 ---
 
 ## Cancelling a Booking
@@ -105,8 +99,6 @@ To cancel one of your bookings:
 
 1. Find your booking in the grid
 2. Click its **Cancel** button, then click **Confirm** to proceed
-
-![images/cancel-button.png](images/cancel-button.png)
 
 You can only cancel your own reserved bookings, including those you made for a project. If you need to cancel someone else's booking, contact an administrator.
 
@@ -134,10 +126,6 @@ When you have many bookings across multiple dates and resource types, you can ca
 If you only want to cancel bookings for specific resource types, use the **GPU type toggle bar** to deselect the types you want to keep. The Cancel All count updates automatically to reflect only the selected resources.
 
 For example, if you booked both full GPU and MIG resources but only want to cancel the MIG bookings, deselect the full GPU type in the toggle bar.
-
-*(The screenshot below predates the toggle bar and is not current.)*
-
-![images/cancel-all-filtered.png](images/cancel-all-filtered.png)
 
 ### Confirmation
 

@@ -72,7 +72,7 @@ The calendar badges and booking modal show GPU equivalent totals to help you und
 
 ## GPU type toggle bar
 
-Switch between resource types using the toggle bar under the calendar. (Screenshots elsewhere in this help predate the toggle bar and are not current.)
+Switch between resource types using the toggle bar under the calendar.
 
 ### Multi-select
 

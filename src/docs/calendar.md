@@ -41,8 +41,6 @@ Saturday and Sunday appear with a shaded background. You can still book GPU reso
 
 Use the left and right arrow buttons next to the month/year title to navigate between months. Changing month clears the date selection.
 
-![images/month-nav.png](images/month-nav.png)
-
 ### Booking window
 
 You can only navigate forward within the configured booking window (default: 30 days from today). Dates beyond the window appear greyed out in the calendar and cannot be selected.

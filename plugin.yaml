@@ -89,9 +89,9 @@ support:
 
 # --- Screenshots (optional, used by the catalog site) ---
 screenshots:
-  - path: docs/images/overview.png
-    caption: GPU Resource Booking — bookings page with the discovered GPU resource and usage overview
-  - path: docs/images/booking-dialog.png
-    caption: Booking dialog with date range, hours, GPU equivalents and description
-  - path: docs/images/admin-overview.png
+  - path: src/docs/images/overview.png
+    caption: GPU Resource Booking — bookings page with the usage overview and calendar
+  - path: src/docs/images/booking-dialog.png
+    caption: Booking dialog with date range, hours, project, resources and description
+  - path: src/docs/images/admin-overview.png
     caption: GPU Booking Administration — reservation sync, GPU discovery, database export/import

@@ -34,8 +34,6 @@ The resource selector cards filter the bookings table by GPU type. All resource 
 
 The booking count shows how many bookings the page lists out of all those found by the server, e.g. "18 of 129 bookings".
 
-![images/admin-resource-filter.png](images/admin-resource-filter.png)
-
 ---
 
 ## Source Filter
@@ -58,8 +56,6 @@ The search box in the toolbar filters by user, date, resource, source, or descri
 ---
 
 ## Database Export / Import
-
-![images/admin-filters-database.png](images/admin-filters-database.png)
 
 ### Export
 
@@ -137,6 +133,8 @@ This is useful for maintenance windows or debugging without needing to redeploy.
 ---
 
 ## Privacy
+
+![images/admin-privacy.png](images/admin-privacy.png)
 
 Three switches in the controls card hide information from non-admins in the booking pages. All are off by default.
 

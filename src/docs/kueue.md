@@ -16,7 +16,7 @@ The booking app integrates with Kueue to show real-time GPU usage and prevent do
 
 A background sync process polls all LocalQueues in the cluster and automatically creates bookings based on active GPU usage.
 
-![images/kueue-bookings.png](images/kueue-bookings.png)
+![images/kueue-override.png](images/kueue-override.png)
 
 ### How it works
 

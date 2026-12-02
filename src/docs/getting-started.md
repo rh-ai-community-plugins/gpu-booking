@@ -63,8 +63,6 @@ Below the header you will find, from top to bottom:
 
 The toggle bar lists the GPU types discovered in the cluster, each with its unit count. Click a type to add it to or remove it from the view; at least one type always stays selected. When several types are selected, a separate booking grid is shown for each, and each availability cell names its type.
 
-*(The screenshots in this help were taken before the toggle bar replaced the resource cards in the header and are not current.)*
-
 ---
 
 ## Next Steps

@@ -2,6 +2,10 @@
 
 A community plugin for the **Red Hat OpenShift AI (RHOAI) Dashboard** that provides GPU resource reservation with Kueue integration. Users reserve GPU quota (full GPUs or MIG slices) for a time window; the backend provisions the matching Kueue ClusterQueue/LocalQueue/HardwareProfile resources and cleans them up when the reservation expires.
 
+![GPU Booking page: usage overview and calendar](src/docs/images/overview.png)
+
+![Booking dialog: dates, hours, project and GPUs](src/docs/images/booking-dialog.png)
+
 ## Quick Start
 
 **You need:** an OpenShift cluster with OpenShift AI, the Kueue operator and GPU nodes
