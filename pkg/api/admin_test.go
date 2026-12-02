@@ -12,7 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func TestAdminListBookings(t *testing.T) {
@@ -563,5 +564,19 @@ func TestAdminListBookingsServerSort(t *testing.T) {
 
 	if w.Code != http.StatusOK {
 		t.Errorf("invalid sort key should not error, got status %d", w.Code)
+	}
+}
+
+func TestAdminDiscoverGPU_RefusedWhenDiscoveryDisabled(t *testing.T) {
+	orig := kube.DiscoveryEnabled
+	kube.DiscoveryEnabled = false
+	t.Cleanup(func() { kube.DiscoveryEnabled = orig })
+
+	req := reqWithUser(httptest.NewRequest(http.MethodPost, "/admin/discover", nil), testAdmin())
+	w := httptest.NewRecorder()
+	AdminDiscoverGPUHandler(w, req)
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "GPU discovery is disabled") {
+		t.Errorf("status = %d, body = %s; want 409 with a message", w.Code, w.Body.String())
 	}
 }

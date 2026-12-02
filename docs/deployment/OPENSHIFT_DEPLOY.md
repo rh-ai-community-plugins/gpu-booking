@@ -1,273 +1,183 @@
-# Deploying the Plugin on OpenShift
+# Install the GPU Booking Plugin on OpenShift
 
-This guide walks through deploying the GPU Booking plugin on an OpenShift cluster that already has the Red Hat OpenShift AI (RHOAI) Dashboard running.
+Steps to install the plugin on a cluster that already runs the Red Hat OpenShift AI (RHOAI)
+Dashboard. Every step is a command to run; links point to the background for those who want it.
 
-## Prerequisites
+> **ODH instead of RHOAI?** Replace `redhat-ods-applications` with `opendatahub` and
+> `rhods-dashboard` with `odh-dashboard` in every command.
 
-Tooling:
+## Before you start
 
-- **Helm** — to install the plugin chart
-- **`oc` CLI** — logged in to the target OpenShift cluster
-- **Access to `redhat-ods-applications`** — typically requires cluster-admin, since you need to modify the dashboard's Deployment
+You need `helm`, `python3`, `jq`, and `oc` logged in as cluster-admin. Check the cluster:
 
-Cluster components (the backend's ServiceAccount permissions are created automatically by the Helm chart):
+```bash
+oc get deployment rhods-dashboard -n redhat-ods-applications   # RHOAI dashboard
+oc get crd clusterqueues.kueue.x-k8s.io cohorts.kueue.x-k8s.io  # Kueue
+oc get crd hardwareprofiles.infrastructure.opendatahub.io       # HardwareProfile API
+oc get nodes -l nvidia.com/gpu.present=true                     # GPU nodes (NFD + GPU operator)
+```
 
-- **Red Hat OpenShift AI (or ODH)** — with the dashboard running
-- **Kueue** — must be installed on the cluster for GPU quota reservations (`kueue-operator`, channel `stable-v1.4`)
-- **GPU capacity** — GPU nodes with `nvidia.com/gpu` (and optional MIG) allocatable, via the NVIDIA GPU Operator + NFD
-- **User namespaces** — labeled `opendatahub.io/dashboard=true` and `kueue-managed=true`
-
-> **Full setup guide:** [Cluster Prerequisites](../setup/PREREQUISITES.md) walks through each component — Kueue installation, GPU node preparation, namespace labels — with a verification checklist. The plugin must be installed **last**.
-
-> **ODH vs RHOAI:** This guide uses the RHOAI dashboard namespace `redhat-ods-applications` and deployment name `rhods-dashboard`. If you are running the Open Data Hub (ODH) upstream distribution instead, substitute `opendatahub` for the namespace and `odh-dashboard` for the deployment name throughout.
+If one of these fails, install the missing piece first: [Cluster Prerequisites](../setup/PREREQUISITES.md).
 
 ---
 
-## 1. Install the Plugin
-
-Install directly from the OCI registry — no need to clone the repo:
+## 1. Install the chart
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
+  --version 0.2.0 \
   --namespace cp-gpu-booking \
   --create-namespace
 ```
 
-Or, from a local checkout of the repository:
+From a local checkout, use `chart/` instead of the `oci://` reference (and drop `--version`). Keep the release name
+`gpu-booking`: the registration below relies on the service names it produces.
+
+Common overrides (add `--set key=value`; full list in the [chart reference](#helm-chart-reference)):
+
+| Value | Default | When to change it |
+|---|---|---|
+| `persistence.size` | `2Gi` | More booking history |
+| `persistence.storageClass` | cluster default | No default storage class |
+| `bookingWindowDays` | `30` | How far ahead users can book |
+| `gpuDiscovery.enabled` | `true` | Set `false` to declare GPUs by hand in `gpuConfig` instead of discovering them from nodes |
+| `userNamespaces.template` | `user-{username}` | Book into differently named user namespaces, e.g. `{username}` |
+| `userNamespaces.provision` | `true` | Set `false` if you create user namespaces, labels and LocalQueues yourself |
+| `kueue.manageBaseline` | `true` | Set `false` if the ResourceFlavor and `unreserved` ClusterQueue come from GitOps |
+
+## 2. Register the plugin with the dashboard
+
+This adds the plugin to the dashboard's `MODULE_FEDERATION_CONFIG`, keeping any plugin already
+registered there. It is safe to run again (after an upgrade or a namespace change).
 
 ```bash
-helm install gpu-booking chart/ \
-  --namespace cp-gpu-booking \
-  --create-namespace
-```
+DASHBOARD_NS=redhat-ods-applications
+PLUGIN_NS=cp-gpu-booking
 
-This creates (in `cp-gpu-booking` by default):
+CURRENT=$(oc set env deployment/rhods-dashboard -n "$DASHBOARD_NS" --list \
+  | sed -n 's/^MODULE_FEDERATION_CONFIG=//p' | head -1)
+[ -n "$CURRENT" ] || CURRENT=$(oc get configmap federation-config -n "$DASHBOARD_NS" \
+  -o jsonpath='{.data.module-federation-config\.json}')
 
-- A **Deployment** and **Service** (`gpu-booking`) serving the plugin's static assets (including `remoteEntry.js`) via Nginx on port 8080
-- A **Backend Deployment** and **Service** (`gpu-booking-bff`) running the Go API on port 3000
-- A **ServiceAccount**, **ClusterRole**, and **ClusterRoleBinding** (`gpu-booking-bff`) with the backend's cluster-scoped permissions (TokenReview/SubjectAccessReview create, Kueue management, HardwareProfiles, node listing)
-- **User/admin ClusterRoles** (`gpu-booking-user`, `gpu-booking-admin`) — bind them to your groups in [step 3](#3-grant-users-access)
-- A **PersistentVolumeClaim** (`gpu-booking-data`, 2Gi default) for the SQLite booking database
-- Optionally a **ConfigMap** with static GPU resource config (only when `gpuDiscovery.enabled=false`)
-
-### Overriding Defaults
-
-Pass `--set` flags to customize the installation:
-
-```bash
-helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
-  --namespace cp-gpu-booking \
-  --create-namespace \
-  --set persistence.size=5Gi
-```
-
-To deploy the frontend only (no backend):
-
-```bash
-helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.1.0 \
-  --namespace cp-gpu-booking \
-  --create-namespace \
-  --set bff.enabled=false
-```
-
-See [Helm Chart Reference](#helm-chart-reference) for the full list of configurable values.
-
----
-
-## 2. Register with the RHOAI Dashboard
-
-The dashboard discovers plugins through the `MODULE_FEDERATION_CONFIG` environment variable on its Deployment. You need to append this plugin's entry to that configuration.
-
-### Frontend Only
-
-If you deployed without the backend, use this configuration:
-
-```bash
-oc get configmap federation-config \
-  -n redhat-ods-applications \
-  -o jsonpath='{.data.module-federation-config\.json}' \
-| python3 -c "
-import json, sys
-config = json.load(sys.stdin)
+NEW=$(CURRENT="$CURRENT" PLUGIN_NS="$PLUGIN_NS" python3 - <<'EOF'
+import json, os
+ns = os.environ["PLUGIN_NS"]
+config = [e for e in json.loads(os.environ["CURRENT"] or "[]") if e.get("name") != "gpuBooking"]
 config.append({
-  'name': 'gpuBooking',
-  'backend': {
-    'remoteEntry': '/remoteEntry.js',
-    'authorize': False,
-    'tls': False,
-    'service': {
-      'name': 'gpu-booking',
-      'namespace': 'cp-gpu-booking',
-      'port': 8080
-    }
-  }
+    "name": "gpuBooking",
+    "backend": {
+        "remoteEntry": "/remoteEntry.js", "authorize": False, "tls": False,
+        "service": {"name": "gpu-booking", "namespace": ns, "port": 8080},
+    },
+    "proxyService": [{
+        "path": "/gpu-booking/api", "pathRewrite": "/api", "authorize": True, "tls": False,
+        "service": {"name": "gpu-booking-bff", "namespace": ns, "port": 3000},
+    }],
 })
 print(json.dumps(config))
-" > /tmp/mf-config-extended.json
-
-oc set env deployment/rhods-dashboard \
-  -n redhat-ods-applications \
-  "MODULE_FEDERATION_CONFIG=$(cat /tmp/mf-config-extended.json)"
+EOF
+)
+oc set env deployment/rhods-dashboard -n "$DASHBOARD_NS" "MODULE_FEDERATION_CONFIG=$NEW"
 ```
 
-### Frontend + Backend
+The dashboard pods restart; reload the dashboard after about two minutes.
 
-If you deployed with the backend enabled, add a `proxyService` entry so the dashboard proxies API requests to the backend service:
+> **Why the environment variable?** The RHOAI operator reverts edits to the `federation-config`
+> ConfigMap, but not this variable. The `proxyService` entry forwards `/gpu-booking/api/*` to the
+> backend together with the user's token, which the backend verifies
+> ([how authentication works](../setup/RBAC.md#how-user-authentication-works)).
 
-```bash
-oc get configmap federation-config \
-  -n redhat-ods-applications \
-  -o jsonpath='{.data.module-federation-config\.json}' \
-| python3 -c "
-import json, sys
-config = json.load(sys.stdin)
-config.append({
-  'name': 'gpuBooking',
-  'backend': {
-    'remoteEntry': '/remoteEntry.js',
-    'authorize': False,
-    'tls': False,
-    'service': {
-      'name': 'gpu-booking',
-      'namespace': 'cp-gpu-booking',
-      'port': 8080
-    }
-  },
-  'proxyService': [{
-    'path': '/gpu-booking/api',
-    'pathRewrite': '/api',
-    'authorize': True,
-    'tls': False,
-    'service': {
-      'name': 'gpu-booking-bff',
-      'namespace': 'cp-gpu-booking',
-      'port': 3000
-    }
-  }]
-})
-print(json.dumps(config))
-" > /tmp/mf-config-extended.json
+## 3. Grant access
 
-oc set env deployment/rhods-dashboard \
-  -n redhat-ods-applications \
-  "MODULE_FEDERATION_CONFIG=$(cat /tmp/mf-config-extended.json)"
-```
-
-The `proxyService` entry tells the dashboard to forward requests from `/gpu-booking/api/*` to the backend service, rewriting the path to `/api/*` and forwarding the user's Bearer token (`authorize: True`). The backend's auth middleware verifies that token with TokenReview/SubjectAccessReview.
-
-### Why `MODULE_FEDERATION_CONFIG` Instead of the ConfigMap?
-
-The RHOAI operator reconciles the `federation-config` ConfigMap, which means direct edits to it may be reverted. Setting the environment variable on the Deployment overrides the ConfigMap value and survives operator reconciliation.
-
-New dashboard pods roll out automatically after the environment variable is set. After roughly two minutes, reload the RHOAI Dashboard in your browser to see the plugin's sidebar entry.
-
----
-
-## 3. Grant Users Access
-
-The Helm chart creates the backend's permissions, plus two ClusterRoles for **people**. Bind them to your OpenShift groups so the app knows who is an administrator (the backend checks the `admin` verb via a SubjectAccessReview):
+The chart creates two ClusterRoles. Bind them to your OpenShift groups:
 
 ```bash
-# Admins: admin dashboard, system bookings, delete any booking
 oc create clusterrolebinding gpu-booking-admins \
-  --clusterrole=gpu-booking-admin \
-  --group=<your-admin-group>
+  --clusterrole=gpu-booking-admin --group=<gpu-admins-group>
 
-# Regular users
 oc create clusterrolebinding gpu-booking-users \
-  --clusterrole=gpu-booking-user \
-  --group=<your-user-group>
+  --clusterrole=gpu-booking-user --group=<gpu-users-group>
 ```
 
-Without an `admin` binding, no one can open the Admin Dashboard. For optional extras (a read-only `kueue-cluster-visibility` role for users, and a ValidatingAdmissionPolicy that stops manual ClusterQueue edits), see [RBAC & Access Control](../setup/RBAC.md).
-
----
+Admins get the Admin Dashboard, system bookings for any namespace, and can delete any booking.
+Without an admin binding, only cluster admins can use the Admin Dashboard. Optional extras (read-only Kueue
+visibility for users, a guardrail against manual queue edits): [RBAC & Access Control](../setup/RBAC.md).
 
 ## 4. Verify
 
-### Check registration
-
-Confirm the plugin appears in the dashboard's federation config:
-
 ```bash
-oc set env deployment/rhods-dashboard -n redhat-ods-applications --list \
-  | grep MODULE_FEDERATION_CONFIG \
-  | python3 -c "
-import json, sys
-data = json.loads(sys.stdin.read().split('=', 1)[1])
-for entry in data:
-    name = entry['name']
-    has_proxy = bool(entry.get('proxyService'))
-    print(f'  {name}' + (' (+ proxy)' if has_proxy else ''))
-"
-```
-
-### Check pods
-
-Verify the plugin pods are running:
-
-```bash
-oc get pods -n cp-gpu-booking
-```
-
-You should see pods for `gpu-booking` (Nginx frontend) and `gpu-booking-bff` (Go backend), both in `Running` status.
-
-### Check the backend health
-
-```bash
+oc get pods -n cp-gpu-booking                       # gpu-booking and gpu-booking-bff Running
 oc exec -n cp-gpu-booking deploy/gpu-booking-bff -- \
-  curl -s http://localhost:3000/api/health
+  curl -s http://localhost:3000/api/health          # backend answers
+oc set env deployment/rhods-dashboard -n redhat-ods-applications --list \
+  | sed -n 's/^MODULE_FEDERATION_CONFIG=//p' | head -1 | jq -r '.[].name'   # lists gpuBooking
 ```
 
-### Check the dashboard
+Open the dashboard: **GPU Booking** appears in the sidebar, under **Community plugins**.
 
-Open the RHOAI Dashboard in your browser. You should see the plugin in the sidebar under **Community Plugins > GPU Booking**.
+## 5. Kueue and user namespaces
+
+With the default values the plugin creates the missing Kueue baseline and user namespaces itself.
+Check [Configure GPU Queues and User Namespaces](../setup/CONFIGURE.md) if users cannot create
+projects on your cluster, if you manage Kueue with GitOps, or to verify a first booking.
 
 ---
 
-## Uninstalling
-
-### 1. Remove from the dashboard federation config
-
-Retrieve the current config, remove the `gpuBooking` entry, and re-apply:
+## Upgrade
 
 ```bash
-oc get configmap federation-config \
-  -n redhat-ods-applications \
-  -o jsonpath='{.data.module-federation-config\.json}' \
-| python3 -c "
-import json, sys
-config = json.load(sys.stdin)
-config = [e for e in config if e.get('name') != 'gpuBooking']
-print(json.dumps(config))
-" > /tmp/mf-config-reduced.json
-
-oc set env deployment/rhods-dashboard \
-  -n redhat-ods-applications \
-  "MODULE_FEDERATION_CONFIG=$(cat /tmp/mf-config-reduced.json)"
+helm upgrade gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
+  --version 0.2.0 --namespace cp-gpu-booking
 ```
 
-### 2. Uninstall the Helm release
+Bookings are kept (they live on the PVC). See [CHANGELOG.md](../../CHANGELOG.md) for changes
+between versions.
+
+## Uninstall
+
+Remove the dashboard registration, then the release:
 
 ```bash
+DASHBOARD_NS=redhat-ods-applications
+CURRENT=$(oc set env deployment/rhods-dashboard -n "$DASHBOARD_NS" --list \
+  | sed -n 's/^MODULE_FEDERATION_CONFIG=//p' | head -1)
+NEW=$(printf '%s' "$CURRENT" | jq -c 'map(select(.name != "gpuBooking"))')
+oc set env deployment/rhods-dashboard -n "$DASHBOARD_NS" "MODULE_FEDERATION_CONFIG=$NEW"
+
 helm uninstall gpu-booking -n cp-gpu-booking
-oc delete namespace cp-gpu-booking   # optional: remove the namespace entirely
 ```
 
-> **Note:** The booking-data PVC has `helm.sh/resource-policy: keep`, so it survives `helm uninstall`. Delete it manually if you want to drop all booking data:
->
-> ```bash
-> oc delete pvc gpu-booking-data -n cp-gpu-booking
-> ```
+The booking database PVC is kept on purpose (`helm.sh/resource-policy: keep`). To delete all
+booking data as well:
+
+```bash
+oc delete pvc gpu-booking-data -n cp-gpu-booking
+oc delete namespace cp-gpu-booking
+```
+
+Kueue objects created for active bookings (one ClusterQueue per booked namespace, `reserved`
+LocalQueues, `reserved-*` HardwareProfiles) are not removed by the uninstall. List them with
+`oc get clusterqueues -l gpubooking.openshift.io/until`. Nor are the `unreserved` Cohort and the
+ResourceFlavors and `unreserved` ClusterQueue the plugin created (label
+`gpubooking.openshift.io/managed`).
 
 ---
 
-## Helm Chart Reference
+## Helm chart reference
 
-### Frontend Values
+What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
+
+- `gpu-booking` Deployment, Service and ServiceAccount: the frontend (`remoteEntry.js`) on Nginx, port 8080
+- `gpu-booking-bff` Deployment + Service: the Go backend, port 3000
+- `gpu-booking-bff` ServiceAccount, ClusterRole and ClusterRoleBinding: the backend's
+  permissions ([details](../setup/RBAC.md#backend-serviceaccount-permissions))
+- `gpu-booking-user` and `gpu-booking-admin` ClusterRoles, for people
+- `gpu-booking-data` PVC: the SQLite booking database
+- `gpu-booking-gpu-config` ConfigMap, only when `gpuDiscovery.enabled=false`
+- `gpu-booking-bff-namespace-guard` ValidatingAdmissionPolicy and binding, unless
+  `bff.namespaceGuard.enabled=false`
+
+### Frontend values
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -283,22 +193,23 @@ oc delete namespace cp-gpu-booking   # optional: remove the namespace entirely
 | `resources.limits.cpu` | `100m` | Frontend CPU limit |
 | `resources.limits.memory` | `128Mi` | Frontend memory limit |
 
-### Backend Values
+### Backend values
 
 | Parameter | Default | Description |
 |---|---|---|
-| `bff.enabled` | `true` | Deploy the backend service |
+| `bff.enabled` | `true` | Deploy the backend (the plugin does not work without it) |
 | `bff.image.repository` | `quay.io/rh-ai-community-plugins/gpu-booking-bff` | Backend container image |
 | `bff.image.tag` | `""` (defaults to appVersion) | Backend image tag |
 | `bff.service.port` | `3000` | Backend Service port |
 | `bff.tls.enabled` | `false` | Use an OpenShift serving cert for backend TLS |
 | `bff.rbac.create` | `true` | Create the ClusterRole/ClusterRoleBinding for the backend SA |
+| `bff.namespaceGuard.enabled` | `true` | ValidatingAdmissionPolicy limiting the backend to adding the Kueue/dashboard labels to namespaces (OpenShift 4.17+) |
 | `bff.resources.requests.cpu` | `100m` | Backend CPU request |
 | `bff.resources.requests.memory` | `256Mi` | Backend memory request |
 | `bff.resources.limits.cpu` | `500m` | Backend CPU limit |
 | `bff.resources.limits.memory` | `512Mi` | Backend memory limit |
 
-### Persistence and Backend Tuning Values
+### Persistence and backend tuning values
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -309,8 +220,16 @@ oc delete namespace cp-gpu-booking   # optional: remove the namespace entirely
 | `bookingWindowDays` | `30` | How far ahead users can book |
 | `kueue.syncEnabled` | `true` | Sync Kueue usage into the booking grid |
 | `kueue.syncIntervalSeconds` | `30` | Kueue sync interval (seconds) |
-| `kueue.bookingDays` | `7` | Days of Kueue workload history to sync |
-| `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`) |
+| `kueue.bookingDays` | `7` | Days ahead, after today, that Kueue auto-bookings cover; `0`: through the coming Sunday |
+| `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`; the admin page's Discover button is then refused) |
 | `gpuDiscovery.intervalSeconds` | `600` | Discovery re-scan interval (seconds) |
+| `kueue.manageBaseline` | `true` | Create the GPU ResourceFlavor and `unreserved` ClusterQueue when missing |
+| `userNamespaces.template` | `user-{username}` | User booking namespace name; `{username}` is the sanitized OpenShift username |
+| `userNamespaces.provision` | `true` | Create missing user namespaces (as the user) and add Kueue labels + `default` LocalQueue |
+| `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
+| `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off, for resources without their own `flavor` |
+| `gpuConfig.resources[].type` | `<flavor>/<resource>` | Booking key. Keep the `type` of an existing install (e.g. `nvidia.com/gpu`) so its bookings stay valid; omit it for new resources. Keys must be unique |
+| `gpuConfig.resources[].resource` | the resource's `type` | Kubernetes resource, e.g. `nvidia.com/gpu` |
+| `gpuConfig.resources[].flavor` | `gpuConfig.flavorName` | ResourceFlavor of this GPU model (one per model). `share` is per flavor; `totalCpu`/`totalMemory` are split evenly between flavors |
 
 For the complete list, see [`chart/values.yaml`](../../chart/values.yaml).

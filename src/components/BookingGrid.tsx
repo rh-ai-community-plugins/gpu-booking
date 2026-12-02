@@ -21,13 +21,14 @@ import BookingCell from './BookingCell';
 
 interface BookingGridProps {
   resource: GPUResource;
+  /** Name the GPU type in each availability cell (several types shown at once). */
+  showTypeName?: boolean;
   dates: string[];
   bookings: Booking[];
   activeReservations: Record<string, string>;
   currentUser: string;
-  reservingKey: string | null;
   confirmCancelId: string | null;
-  onReserve: (resource: string, slotIndex: number, date: string, slotType: string) => void;
+  onReserve: (resource: string, slotIndex: number, date: string) => void;
   onCancel: (id: string) => void;
   onEdit: (booking: Booking) => void;
   onConfirmCancel: (id: string | null) => void;
@@ -35,11 +36,11 @@ interface BookingGridProps {
 
 const BookingGrid: React.FC<BookingGridProps> = ({
   resource,
+  showTypeName,
   dates,
   bookings,
   activeReservations,
   currentUser,
-  reservingKey,
   confirmCancelId,
   onReserve,
   onCancel,
@@ -53,27 +54,12 @@ const BookingGrid: React.FC<BookingGridProps> = ({
   };
 
   return (
-    <div style={{ marginBottom: '24px', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: '8px', overflow: 'hidden' }}>
-      <div style={{
-        padding: '12px 16px',
-        backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
-        borderBottom: '1px solid var(--pf-t--global--border--color--default)',
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-      }}>
-        <MicrochipIcon />
-        <span style={{ fontWeight: 600 }}>{resource.name}</span>
-        <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.8 }}>
-          ({resource.count} units)
-        </span>
-      </div>
-
+    <div style={{ borderTop: '1px solid var(--pf-t--global--border--color--default)' }}>
       <div style={{ overflowX: 'auto' }}>
         <Table aria-label={`${resource.name} booking grid`} variant="compact">
           <Thead>
             <Tr>
-              <Th style={{ minWidth: '180px' }}>Date / Slot</Th>
+              <Th style={{ minWidth: showTypeName ? '260px' : '180px' }}>Date / Slot</Th>
               {Array.from({ length: resource.count }, (_, i) => (
                 <Th key={i} style={{ minWidth: '120px', textAlign: 'center' }}>
                   Unit {i + 1}
@@ -97,21 +83,28 @@ const BookingGrid: React.FC<BookingGridProps> = ({
                 (b) => b.resource === resource.type && b.date === date && b.slotType === SLOT_TYPE,
               ).length;
 
+              const available = Math.max(0, resource.count - dateBookingCount);
+              const fullyBooked = available === 0;
+
+              // Tints keep the regular text colour readable in both themes.
               let headerBg = 'var(--pf-t--global--background--color--secondary--default)';
-              if (today) headerBg = 'var(--pf-t--global--color--nonstatus--red--default)';
-              else if (past) headerBg = 'var(--pf-t--global--background--color--disabled--default)';
-              else if (weekend) headerBg = 'var(--pf-t--global--background--color--disabled--default)';
+              if (fullyBooked) headerBg = 'color-mix(in srgb, var(--pf-t--global--color--status--danger--default) 12%, var(--pf-t--global--background--color--primary--default))';
+              else if (today) headerBg = 'var(--pf-t--global--color--brand--subtle--default)';
+              else if (past || weekend) headerBg = 'var(--pf-t--global--background--color--tertiary--default)';
 
               return (
                 <React.Fragment key={date}>
                   <Tr style={{ backgroundColor: headerBg }}>
                     <Td colSpan={resource.count + 1} style={{ padding: '8px 16px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                        <span style={{ color: today ? 'white' : 'var(--pf-t--global--text--color--regular)', fontWeight: 'bold', fontSize: '14px' }}>
+                        <span style={{ color: 'var(--pf-t--global--text--color--regular)', fontWeight: 'bold', fontSize: '14px' }}>
                           {fullDisplay}
                         </span>
                         {today && (
-                          <Label color="red" isCompact>TODAY</Label>
+                          <Label color="blue" isCompact>TODAY</Label>
+                        )}
+                        {fullyBooked && (
+                          <Label status="danger" isCompact>FULLY BOOKED</Label>
                         )}
                         {past && (
                           <Label color="grey" isCompact>HISTORY</Label>
@@ -126,13 +119,14 @@ const BookingGrid: React.FC<BookingGridProps> = ({
                     <Td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)' }}>
                         <MicrochipIcon />
+                        {showTypeName && <span style={{ fontWeight: 600 }}>{resource.name}:</span>}
                         <span style={{
-                          fontWeight: 500,
-                          color: resource.count - dateBookingCount === 0
-                            ? 'var(--pf-t--global--color--nonstatus--red--default)'
-                            : 'var(--pf-t--global--color--nonstatus--green--default)',
+                          fontWeight: 600,
+                          color: fullyBooked
+                            ? 'var(--pf-t--global--text--color--status--danger--default)'
+                            : 'var(--pf-t--global--text--color--status--success--default)',
                         }}>
-                          {resource.count - dateBookingCount}
+                          {available}
                         </span>
                         <span>/ {resource.count} available</span>
                       </div>
@@ -147,7 +141,6 @@ const BookingGrid: React.FC<BookingGridProps> = ({
                         past={past}
                         activeReservations={activeReservations}
                         currentUser={currentUser}
-                        reservingKey={reservingKey}
                         confirmCancelId={confirmCancelId}
                         onReserve={onReserve}
                         onCancel={onCancel}

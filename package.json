@@ -1,6 +1,6 @@
 {
   "name": "gpu-booking",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "RHOAI Dashboard community plugin for GPU resource booking with Kueue integration",
   "private": true,
   "_comment_name": "[PLUGIN-SPECIFIC] package name — change to {your-plugin}",

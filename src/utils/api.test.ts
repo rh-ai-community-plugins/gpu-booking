@@ -11,7 +11,6 @@ import {
   getAuthInfo,
   getConfig,
   getBookings,
-  createBooking,
   createBulkBooking,
   cancelBooking,
   bulkCancelBookings,
@@ -19,8 +18,11 @@ import {
   adminDeleteBooking,
   adminDeleteAllBookings,
   adminToggleReservationSync,
+  adminSetPrivacy,
   getPreemptedWorkloads,
   getHealth,
+  getNamespaces,
+  adminTriggerDiscovery,
 } from './api';
 
 function jsonResponse(data: unknown, status = 200) {
@@ -64,6 +66,23 @@ describe('getAuthInfo', () => {
   });
 });
 
+describe('getNamespaces', () => {
+  it('fetches /namespaces', async () => {
+    const data = {
+      namespaces: [
+        { name: 'user-alice', default: true },
+        { name: 'team-x', default: false },
+      ],
+    };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await getNamespaces();
+
+    expect(result).toEqual(data);
+    expect(mockFetch).toHaveBeenCalledWith(`${PROXY_BASE}/namespaces`, expect.anything());
+  });
+});
+
 describe('getConfig', () => {
   it('fetches /config', async () => {
     const data = { resources: [], bookingWindowDays: 30, totalCpu: 316, totalMemory: 3460 };
@@ -81,57 +100,6 @@ describe('getBookings', () => {
 
     const result = await getBookings();
     expect(result).toEqual(data);
-  });
-});
-
-describe('createBooking', () => {
-  it('POSTs to /bookings', async () => {
-    const booking = { id: 'booking-1', user: 'alice', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    const result = await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-    });
-
-    expect(result).toEqual(booking);
-    const [url, opts] = mockFetch.mock.calls[0];
-    expect(url).toBe(`${PROXY_BASE}/bookings`);
-    expect(opts.method).toBe('POST');
-    expect(JSON.parse(opts.body)).toMatchObject({ resource: 'nvidia.com/gpu' });
-  });
-
-  it('omits targetNamespace when not provided', async () => {
-    const booking = { id: 'booking-1', user: 'alice', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-    });
-
-    const [, opts] = mockFetch.mock.calls[0];
-    expect('targetNamespace' in JSON.parse(opts.body)).toBe(false);
-  });
-
-  it('sends targetNamespace for system bookings', async () => {
-    const booking = { id: 'booking-1', user: 'demo-maas', resource: 'nvidia.com/gpu' };
-    mockFetch.mockReturnValue(jsonResponse(booking));
-
-    await createBooking({
-      resource: 'nvidia.com/gpu',
-      slotIndex: 0,
-      date: '2025-04-25',
-      slotType: 'full',
-      targetNamespace: 'demo-maas',
-    });
-
-    const [, opts] = mockFetch.mock.calls[0];
-    expect(JSON.parse(opts.body)).toMatchObject({ targetNamespace: 'demo-maas' });
   });
 });
 
@@ -261,6 +229,55 @@ describe('adminToggleReservationSync', () => {
     const [url, opts] = mockFetch.mock.calls[0];
     expect(url).toBe(`${PROXY_BASE}/admin/reservations`);
     expect(JSON.parse(opts.body)).toEqual({ enabled: true });
+  });
+});
+
+describe('adminSetPrivacy', () => {
+  it('POSTs only the changed settings to /admin/privacy', async () => {
+    const data = { hideNamespaces: false, hideUsers: true, hideDescriptions: false };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await adminSetPrivacy({ hideUsers: true });
+    expect(result).toEqual(data);
+    const [url, opts] = mockFetch.mock.calls[0];
+    expect(url).toBe(`${PROXY_BASE}/admin/privacy`);
+    expect(opts.method).toBe('POST');
+    expect(JSON.parse(opts.body)).toEqual({ hideUsers: true });
+  });
+});
+
+describe('adminTriggerDiscovery', () => {
+  it('POSTs to /admin/discover and returns per-model resources and flavors', async () => {
+    const data = {
+      status: 'discovered',
+      resources: [
+        { name: 'NVIDIA L4 Full GPU', type: 'nvidia-l4/nvidia.com/gpu', resource: 'nvidia.com/gpu', flavor: 'nvidia-l4', count: 6, share: 1 / 6, gpuEquivalent: 1 },
+      ],
+      totalCpu: 48,
+      totalMemory: 192,
+      flavorName: '',
+      flavors: [{ name: 'nvidia-l4', product: 'NVIDIA-L4', exists: false, cpu: 48, memory: 192 }],
+    };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await adminTriggerDiscovery();
+    expect(result.resources[0].flavor).toBe('nvidia-l4');
+    expect(result.flavors[0].exists).toBe(false);
+    const [url, opts] = mockFetch.mock.calls[0];
+    expect(url).toBe(`${PROXY_BASE}/admin/discover`);
+    expect(opts.method).toBe('POST');
+  });
+
+  it('surfaces the refusal when discovery is disabled', async () => {
+    mockFetch.mockReturnValue(
+      Promise.resolve({
+        ok: false,
+        status: 409,
+        statusText: 'Conflict',
+        json: () => Promise.resolve({ error: 'GPU discovery is disabled (gpuDiscovery.enabled=false): the static GPU config is in use' }),
+      }),
+    );
+    await expect(adminTriggerDiscovery()).rejects.toThrow('GPU discovery is disabled');
   });
 });
 

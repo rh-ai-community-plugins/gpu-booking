@@ -16,14 +16,14 @@ The booking app integrates with Kueue to show real-time GPU usage and prevent do
 
 A background sync process polls all LocalQueues in the cluster and automatically creates bookings based on active GPU usage.
 
-![images/kueue-bookings.png](images/kueue-bookings.png)
+![images/kueue-override.png](images/kueue-override.png)
 
 ### How it works
 
-1. The sync process checks all LocalQueues every 60 seconds (configurable)
-2. For queues with active workloads, it reads the `flavorUsage` to determine GPU resource counts
+1. The sync process checks all LocalQueues every 30 seconds by default (configurable)
+2. For queues with active workloads, it reads the GPU quota they hold to determine GPU resource counts
 3. It creates bookings for each GPU resource type in use
-4. Bookings cover from today through the rest of the current week (or a configurable number of days ahead)
+4. Bookings cover today and the next 7 days by default (configurable)
 
 ### Identifying consumed bookings
 
@@ -32,14 +32,33 @@ Kueue auto-bookings are visually distinct in the booking grid:
 | Indicator | Meaning |
 |-----------|---------|
 | Lightning bolt label | This slot was auto-booked by Kueue (consumed) |
-| Amber **Override** button | Click to replace with your reserved booking |
+| Amber **Override** button | Opens the booking dialog to replace it with your reserved booking |
 | Namespace/owner name | Shows which project is using the resource |
 
-The owner is resolved from the namespace's `rhai-tmm.dev/owner` label, falling back to the namespace name.
+The owner is resolved from the namespace's `gpubooking.openshift.io/owner` label, then its `openshift.io/requester` annotation (set by OpenShift on self-provisioned projects), falling back to the namespace name.
+
+### GPUs in use outside Kueue
+
+Pods that Kueue does not manage (model servers, namespaces without `kueue.openshift.io/managed`, other teams' workloads) can hold GPUs too. Each sync lists the pods on the GPU nodes and, per namespace and GPU type, counts what they request beyond the namespace's Kueue usage. Those GPUs get **external** auto-bookings (`source: "external"`, ID `external_{namespace}_...`):
+
+- Shown as **in use outside Kueue** with the namespace owner and the namespace; no Reserve, Override or Cancel button
+- **Not bookable**: they count against availability like reserved bookings, and booking requests skip them
+- Placed on units no reservation holds, free units first, then units of consumed auto-bookings (which move to the units left)
+- Shown once two syncs in a row count them, removed as soon as a sync no longer does
+- Kept as they are while the pods cannot be listed
+- Taken off the `unreserved` Cohort's GPU quota, so Kueue does not admit workloads onto them
+
+If such pods hold a unit a reservation already has, the reservation stays: the over-commit is only logged by the backend. Detection needs GPU discovery and `list` on pods (granted by the chart).
+
+**Known limits** of counting by namespace (no pod label marks Kueue-managed pods across all Kueue versions and job types):
+
+- A namespace that runs both Kueue workloads and unmanaged pods can hide unmanaged GPUs while its Kueue reservation is larger than its live pods (e.g. a workload admitted whose pods are not running yet).
+- Kueue workloads admitted on a flavor that maps to no GPU model of the plugin (for example a flavor outside the `unreserved` Cohort without node labels) are not subtracted, so their pods count as external.
+- A reservation is Kueue quota only: if you run an unmanaged pod on a GPU you reserved, the unit shows both as your reservation and, on another unit, as in use outside Kueue.
 
 ### Consumed bookings in the GPU Usage Overview
 
-In the stacked bar chart, consumed bookings appear in **green** while reserved bookings appear in **red**. This gives you a quick visual of how much capacity is used by active workloads vs. user reservations.
+In the stacked bar chart, consumed bookings appear in **green**, GPUs in use outside Kueue in **orange**, and reserved bookings in **red**. This gives you a quick visual of how much capacity is used by active workloads vs. user reservations.
 
 ---
 
@@ -50,9 +69,9 @@ Reserved bookings **always take priority** over consumed bookings:
 - If you reserve a slot that has a consumed auto-booking, the consumed booking is automatically evicted
 - Your reserved booking proceeds and a Kueue reservation is created for your quota
 - The displaced workload may be preempted by Kueue to free up the resource
-- Only reserved-vs-reserved conflicts return a `slot_taken` error
+- Only units that are reserved or in use outside Kueue are refused
 
-This means you can always guarantee access to a GPU resource by making a reservation, even if the resource is currently in use.
+This means you can always guarantee access to a GPU resource by making a reservation, even if a Kueue workload is currently using it.
 
 <div class="alert alert-warning">
   <strong>Impact on running workloads</strong>
@@ -66,9 +85,9 @@ This means you can always guarantee access to a GPU resource by making a reserva
 ### Booking creation
 
 - Auto-bookings have `source: "consumed"` (user bookings have `source: "reserved"`)
-- Each auto-booking has a deterministic ID: `kueue-{namespace}-{resource}-s{slot}-{date}`
-- Bookings are created for today through the end of the current week
-- On Sunday, bookings extend through the following Sunday
+- Each auto-booking has a deterministic ID: `kueue_{namespace}_{type}_s{slot}_{date}`, the type with `/` written `~` (`external_...` for GPUs in use outside Kueue; earlier releases used `kueue-...`)
+- Bookings are created for today and the next `kueue.bookingDays` days (chart value, default 7)
+- With `kueue.bookingDays` set to 0, they are created through the end of the current week; on Sunday, through the following Sunday
 
 ### Reconciliation
 
@@ -81,26 +100,27 @@ Each sync cycle:
 
 ### Cancellation rules
 
-- Normal users **cannot cancel** consumed auto-bookings (returns `consumed_booking` error)
-- Users can **override** consumed bookings by clicking the Override button, which replaces the auto-booking with a reserved one
-- Administrators can delete any booking, including consumed ones
+- Consumed auto-bookings **cannot be cancelled** from the booking page (returns `consumed_booking` error)
+- Nobody can cancel or override external auto-bookings (returns `external_booking`); they go when the pods stop
+- Users can **override** consumed bookings with the Override button, which opens the booking dialog and replaces the auto-booking with a reserved one
+- Administrators can delete any booking except external ones (refused with `external_booking`); bulk admin deletes remove them too, and the next sync recreates them
 - If an admin deletes a consumed booking, it will be recreated on the next sync cycle if the workload is still active
 
 ### System reservations
 
-When an administrator creates a [system booking](making-bookings) for a namespace (e.g. `shared-maas`), the reservation is materialized in that existing namespace rather than a `user-` namespace:
+When someone [books for a project they administer](making-bookings) (e.g. `shared-maas`), the reservation is materialized in that existing namespace rather than a `user-` namespace:
 
-- **ClusterQueue** `system-<namespace>` scoped to the target namespace via its namespaceSelector
+- **ClusterQueue** named after the namespace (`shared-maas`), scoped to it via its namespaceSelector
 - **LocalQueue** `reserved` created inside the target namespace
 - **HardwareProfile(s)** `reserved-<resource>` created inside the target namespace, so workloads in that namespace can select the reserved quota
 
-User reservations follow the `user-<username>` namespace model. Both types expire and drain through the same `until` label mechanism.
+User reservations follow the `user-<username>` namespace model. All active bookings for one namespace share its single ClusterQueue, and all expire and drain through the same `until` label mechanism.
 
 ---
 
 ## Preempted Workloads
 
-When a reserved booking displaces a consumed booking, Kueue may preempt the affected workload. The booking page shows a collapsible **preempted workloads** banner between the GPU Usage Overview and the calendar whenever preemptions are active.
+When a reserved booking displaces a consumed booking, Kueue may preempt the affected workload. The booking page shows a collapsible **preempted workloads** banner between the GPU Usage Overview and the calendar whenever workloads are preempted or wait for quota.
 
 ### What the banner shows
 
@@ -108,11 +128,13 @@ The banner displays a warning icon with a count (e.g. "2 preempted workloads"). 
 
 | Field | Description |
 |-------|-------------|
-| **Reason** | The preemption reason label (e.g. `Preempted`, `InClusterQueue`) |
-| **Owner** | The user whose workload was preempted (resolved from namespace labels) |
+| **Reason** | The preemption reason label (e.g. `Preempted`, `InClusterQueue`, `Pending`) |
+| **Owner** | The user whose workload was preempted (resolved from the namespace, as for auto-bookings) |
 | **Namespace/Name** | The Kubernetes namespace and Workload object name |
 | **Message** | The full preemption message from Kueue, including the UID of the workload that triggered the preemption |
 | **Timestamp** | When the preemption occurred |
+
+An administrator can hide some of these (see **Privacy** in [Admin Dashboard](admin)).
 
 ### How preemption conditions work
 
@@ -120,6 +142,8 @@ Kueue adds two conditions to a preempted Workload's `.status.conditions`:
 
 - **Evicted** (reason: `Preempted`) -- indicates the workload was evicted due to preemption
 - **Preempted** (reason: `InClusterQueue`) -- provides details about why the preemption occurred
+
+The banner also lists workloads whose **QuotaReserved** condition is false with reason `Pending`: they wait for quota.
 
 The banner polls for preempted workloads every 30 seconds and hides automatically when there are none.
 
@@ -136,6 +160,6 @@ A preempted workload is re-queued by Kueue and will resume when resources become
 ## Next Steps
 
 - [Making Bookings](making-bookings) -- how to override consumed bookings
-- [Slot Types & Conflicts](slots-and-conflicts) -- booking conflict rules
+- [Slots & Conflicts](slots-and-conflicts) -- booking conflict rules
 - [Kueue & Quota Model](kueue-quota-model) -- the cluster-side model behind auto-bookings (admins)
 - [FAQ](faq) -- common questions

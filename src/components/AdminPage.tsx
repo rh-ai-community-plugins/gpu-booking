@@ -20,6 +20,8 @@ import {
   ModalBody,
   ModalFooter,
   FileUpload,
+  HelperText,
+  HelperTextItem,
   Pagination,
   Split,
   SplitItem,
@@ -41,15 +43,23 @@ import {
   adminDeleteAllBookings,
   adminDeleteOldBookings,
   adminToggleReservationSync,
+  adminSetPrivacy,
   adminExportDatabase,
   adminImportDatabase,
   adminTriggerDiscovery,
   AdminResponse,
+  PrivacySettings,
 } from '../utils/api';
 import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking } from '../utils/constants';
 import ResourceSelector from './ResourceSelector';
 
 type SortKey = 'id' | 'user' | 'resource' | 'slotIndex' | 'date' | 'source' | 'createdAt';
+
+const PRIVACY_SWITCHES: { key: keyof PrivacySettings; label: string }[] = [
+  { key: 'hideNamespaces', label: 'Hide namespaces' },
+  { key: 'hideUsers', label: 'Hide users' },
+  { key: 'hideDescriptions', label: 'Hide descriptions' },
+];
 
 const AdminPage: React.FC = () => {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -67,7 +77,7 @@ const AdminPage: React.FC = () => {
   const [discovering, setDiscovering] = React.useState(false);
   const [gpuResources, setGpuResources] = React.useState<GPUResource[]>(FALLBACK_GPU_RESOURCES);
   const [selectedResources, setSelectedResources] = React.useState<string[]>([]);
-  const [sourceFilter, setSourceFilter] = React.useState<'all' | 'reserved' | 'consumed'>('all');
+  const [sourceFilter, setSourceFilter] = React.useState<'all' | 'reserved' | 'consumed' | 'external'>('all');
   const [page, setPage] = React.useState(1);
   const [perPage, setPerPage] = React.useState(100);
 
@@ -140,6 +150,16 @@ const AdminPage: React.FC = () => {
     try {
       const result = await adminToggleReservationSync(enabled);
       setData((prev) => prev ? { ...prev, reservationSyncEnabled: result.reservationSyncEnabled } : prev);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Toggle failed');
+    }
+  };
+
+  const handleTogglePrivacy = async (changes: Partial<PrivacySettings>) => {
+    setError(null);
+    try {
+      const privacy = await adminSetPrivacy(changes);
+      setData((prev) => prev ? { ...prev, privacy } : prev);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Toggle failed');
     }
@@ -303,6 +323,25 @@ const AdminPage: React.FC = () => {
                   </Button>
                 </SplitItem>
               </Split>
+              <Split hasGutter isWrappable style={{ marginTop: '16px' }}>
+                {PRIVACY_SWITCHES.map(({ key, label }) => (
+                  <SplitItem key={key}>
+                    <Switch
+                      id={`privacy-${key}`}
+                      label={label}
+                      aria-describedby="privacy-help"
+                      isChecked={data?.privacy?.[key] || false}
+                      isDisabled={!data}
+                      onChange={(_e, checked) => handleTogglePrivacy({ [key]: checked })}
+                    />
+                  </SplitItem>
+                ))}
+              </Split>
+              <HelperText>
+                <HelperTextItem id="privacy-help">
+                  Applies to non-admins in the booking pages. Users still see their own bookings in full.
+                </HelperTextItem>
+              </HelperText>
             </CardBody>
           </Card>
 
@@ -317,8 +356,8 @@ const AdminPage: React.FC = () => {
 
           {/* Source filter */}
           <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginRight: '4px' }}>Source:</span>
-            {(['all', 'reserved', 'consumed'] as const).map((s) => (
+            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)', marginRight: '4px' }}>Source:</span>
+            {(['all', 'reserved', 'consumed', 'external'] as const).map((s) => (
               <Button
                 key={s}
                 variant={sourceFilter === s ? 'primary' : 'secondary'}
@@ -326,7 +365,7 @@ const AdminPage: React.FC = () => {
                 onClick={() => { setSourceFilter(s); setPage(1); }}
                 style={undefined}
               >
-                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : 'Consumed'}
+                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : s === 'consumed' ? 'Consumed' : 'Outside Kueue'}
               </Button>
             ))}
           </div>
@@ -350,7 +389,7 @@ const AdminPage: React.FC = () => {
                 </Button>
               </ToolbarItem>
               <ToolbarItem>
-                <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                   {filtered.length} of {data?.total ?? 0} bookings
                 </span>
               </ToolbarItem>
@@ -389,13 +428,13 @@ const AdminPage: React.FC = () => {
                   <Td>{b.slotIndex}</Td>
                   <Td>{b.date}</Td>
                   <Td>
-                    <Label color={b.source === 'consumed' ? 'green' : 'red'} isCompact>
+                    <Label color={b.source === 'consumed' ? 'green' : b.source === 'external' ? 'orange' : 'red'} isCompact>
                       {b.source}
                     </Label>
                   </Td>
                   <Td style={{ fontSize: '12px' }}>{b.createdAt}</Td>
                   <Td>
-                    {confirmDeleteId === b.id ? (
+                    {b.source === 'external' ? null : confirmDeleteId === b.id ? (
                       <Split hasGutter>
                         <SplitItem>
                           <Button variant="danger" size="sm" onClick={() => handleDelete(b.id)}>

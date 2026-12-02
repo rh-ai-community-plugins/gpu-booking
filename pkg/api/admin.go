@@ -10,8 +10,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func AdminListBookings(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +120,7 @@ func AdminListBookings(w http.ResponseWriter, r *http.Request) {
 		"config":                 database.GetConfig(BookingWindowDays),
 		"totalSlots":             40,
 		"reservationSyncEnabled": kube.ReservationSyncEnabled,
+		"privacy":                readPrivacy(ctx),
 	})
 }
 
@@ -172,6 +173,13 @@ func AdminDeleteBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// External rows mirror pods outside Kueue: the kueue sync would recreate them.
+	var source string
+	if err := db.QueryRowContext(ctx, "SELECT source FROM bookings WHERE id = ?", id).Scan(&source); err == nil && source == database.SourceExternal {
+		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": "external_booking"})
+		return
+	}
+
 	result, err := db.ExecContext(ctx, "DELETE FROM bookings WHERE id = ?", id)
 	if err != nil {
 		HttpError(w, http.StatusInternalServerError, "database_error")
@@ -208,6 +216,41 @@ func AdminReservationToggleHandler(w http.ResponseWriter, r *http.Request) {
 	slog.Info("AUDIT: admin reservation sync toggled", "user", user.Username, "enabled", req.Enabled, "remote_addr", r.RemoteAddr)
 
 	JsonResponse(w, map[string]any{"reservationSyncEnabled": kube.ReservationSyncEnabled})
+}
+
+// AdminPrivacyHandler changes the privacy toggles sent and returns all of them.
+func AdminPrivacyHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	user := GetUser(r)
+	if !user.IsAdmin {
+		HttpError(w, http.StatusForbidden, "admin_required")
+		return
+	}
+
+	var req struct {
+		HideNamespaces   *bool `json:"hideNamespaces"`
+		HideUsers        *bool `json:"hideUsers"`
+		HideDescriptions *bool `json:"hideDescriptions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		HttpError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	if err := database.SetPrivacy(ctx, req.HideNamespaces, req.HideUsers, req.HideDescriptions); err != nil {
+		slog.Error("failed to store privacy settings", "error", err)
+		HttpError(w, http.StatusInternalServerError, "database_error")
+		return
+	}
+	privacy, err := database.GetPrivacy(ctx)
+	if err != nil {
+		slog.Error("failed to read privacy settings back", "error", err)
+		HttpError(w, http.StatusInternalServerError, "database_error")
+		return
+	}
+	slog.Info("AUDIT: admin privacy settings changed", "user", user.Username, "hideNamespaces", privacy.HideNamespaces, "hideUsers", privacy.HideUsers, "hideDescriptions", privacy.HideDescriptions, "remote_addr", r.RemoteAddr)
+
+	JsonResponse(w, privacy)
 }
 
 func AdminExportDatabase(w http.ResponseWriter, r *http.Request) {
@@ -332,6 +375,13 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A discovered config is not persisted and rewrites booking keys: on an
+	// install using the static GPU config, it would orphan them at restart.
+	if !kube.DiscoveryEnabled {
+		HttpError(w, http.StatusConflict, "GPU discovery is disabled (gpuDiscovery.enabled=false): the static GPU config is in use")
+		return
+	}
+
 	slog.Info("AUDIT: admin GPU discovery triggered", "user", user.Username, "remote_addr", r.RemoteAddr)
 
 	result, err := kube.RunDiscovery()
@@ -345,14 +395,9 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	database.SetGPUConfig(&database.GPUConfig{
-		Resources:   result.Resources,
-		TotalCPU:    result.TotalCPU,
-		TotalMemory: result.TotalMemory,
-		FlavorName:  result.FlavorName,
-	})
+	kube.ApplyDiscoveryResult(result)
 
-	slog.Info("admin GPU discovery applied", "resources", len(result.Resources), "totalCPU", result.TotalCPU, "totalMemory", result.TotalMemory, "flavorName", result.FlavorName)
+	slog.Info("admin GPU discovery applied", "resources", len(result.Resources), "totalCPU", result.TotalCPU, "totalMemory", result.TotalMemory, "flavorName", result.FlavorName, "flavors", len(result.Flavors))
 
 	JsonResponse(w, map[string]any{
 		"status":      "discovered",
@@ -360,5 +405,6 @@ func AdminDiscoverGPUHandler(w http.ResponseWriter, r *http.Request) {
 		"totalCpu":    result.TotalCPU,
 		"totalMemory": result.TotalMemory,
 		"flavorName":  result.FlavorName,
+		"flavors":     result.Flavors,
 	})
 }

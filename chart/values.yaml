@@ -59,6 +59,19 @@ kueue:
   syncEnabled: true
   syncIntervalSeconds: 30
   bookingDays: 7
+  # Create the GPU ResourceFlavor and the `unreserved` ClusterQueue when they
+  # do not exist. Existing objects (e.g. managed by GitOps) are never modified.
+  manageBaseline: true
+
+# Namespaces user bookings apply to
+userNamespaces:
+  # Namespace name; {username} is the OpenShift username, lowercased, with any
+  # @domain removed and other characters replaced by "-".
+  template: "user-{username}"
+  # Create a missing user namespace at booking time (as the user, through a
+  # ProjectRequest), and add the Kueue/dashboard labels and a `default`
+  # LocalQueue to namespaces the plugin books into.
+  provision: true
 
 gpuDiscovery:
   enabled: true
@@ -66,6 +79,14 @@ gpuDiscovery:
 
 # Static GPU resource config — only rendered when gpuDiscovery.enabled is false
 gpuConfig:
+  # Kueue ResourceFlavor of the resources that do not set their own `flavor`
+  flavorName: "h200"
+  # Each resource: `type` is its booking key (keep it on existing installs; when
+  # omitted it is "<flavor>/<resource>", keys must be unique), `resource` the
+  # Kubernetes resource (default: `type`), `flavor` the ResourceFlavor selecting
+  # that GPU model's nodes (default: flavorName). With several GPU models, give
+  # each its `resource` and `flavor`. `share` is the share of one unit within
+  # its flavor; totalCpu/totalMemory are split evenly between flavors.
   resources:
     - name: "H200 Full GPU"
       type: "nvidia.com/gpu"
@@ -109,6 +130,11 @@ bff:
     enabled: false
   rbac:
     create: true
+  # ValidatingAdmissionPolicy that only lets the backend add the
+  # kueue.openshift.io/managed and opendatahub.io/dashboard labels to
+  # namespaces (requires OpenShift 4.17+ / Kubernetes 1.30+).
+  namespaceGuard:
+    enabled: true
   serviceAccount:
     create: true
     annotations: {}

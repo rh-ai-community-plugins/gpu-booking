@@ -13,17 +13,20 @@ import {
   NumberInput,
   FormSelect,
   FormSelectOption,
-  Radio,
-  TextInput,
+  FormHelperText,
+  HelperText,
+  HelperTextItem,
   Split,
   SplitItem,
 } from '@patternfly/react-core';
-import { useAuth } from '../utils/AuthContext';
+import { BookableNamespace, getNamespaces } from '../utils/api';
 import {
   Booking,
   GPUResource,
   HOUR_OPTIONS,
   formatHour,
+  getDateRange,
+  maxAvailable,
   getUtcOffsetHours,
 } from '../utils/constants';
 
@@ -33,6 +36,8 @@ interface BookingModalProps {
   endDate: string;
   bookings: Booking[];
   editBooking?: Booking;
+  // Resources preselected when the dialog opens from a Reserve button
+  initialResources?: Record<string, number>;
   gpuResources: GPUResource[];
   onClose: () => void;
   onSubmit: (
@@ -53,13 +58,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
   endDate,
   bookings,
   editBooking,
+  initialResources,
   gpuResources,
   onClose,
   onSubmit,
 }) => {
-  const { username } = useAuth();
   const [resources, setResources] = React.useState<Record<string, number>>(
-    editBooking ? { [editBooking.resource]: 1 } : {},
+    editBooking ? { [editBooking.resource]: 1 } : initialResources ?? {},
   );
   const [start, setStart] = React.useState(editBooking?.date || startDate);
   const [end, setEnd] = React.useState(editBooking?.date || endDate);
@@ -70,19 +75,66 @@ const BookingModal: React.FC<BookingModalProps> = ({
     editBooking ? editBooking.endHour : 24,
   );
   const [description, setDescription] = React.useState(editBooking?.description || '');
-  const [bookAsSystem, setBookAsSystem] = React.useState(false);
+  const [namespaces, setNamespaces] = React.useState<BookableNamespace[]>([]);
+  const [nsStatus, setNsStatus] = React.useState<'loading' | 'loaded' | 'error'>('loading');
+  const [nsTruncated, setNsTruncated] = React.useState(false);
+  const [missingNamespace, setMissingNamespace] = React.useState('');
   const [targetNamespace, setTargetNamespace] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const namespaceInvalid = bookAsSystem && targetNamespace.trim() === '';
+  React.useEffect(() => {
+    if (!isOpen || editBooking) return;
+    let cancelled = false;
+    setNsStatus('loading');
+    getNamespaces()
+      .then(({ namespaces: list, truncated, missingNamespace: missing }) => {
+        if (cancelled) return;
+        setNamespaces(list);
+        setNsTruncated(!!truncated);
+        setMissingNamespace(missing ?? '');
+        setTargetNamespace(list.find((n) => n.default)?.name ?? '');
+        setNsStatus('loaded');
+      })
+      .catch(() => {
+        // Without the list the booking goes to the user's own namespace.
+        if (cancelled) return;
+        setNamespaces([]);
+        setMissingNamespace('');
+        setTargetNamespace('');
+        setNsStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, editBooking]);
+
+  const defaultNamespace = namespaces.find((n) => n.default)?.name;
+  const selectedNamespace = namespaces.find((n) => n.name === targetNamespace);
+  // Only a namespace other than the user's own is sent (system booking).
+  const selectedTarget =
+    targetNamespace && targetNamespace !== defaultNamespace ? targetNamespace : undefined;
+
+  // No namespace of their own: the user has to pick a project first.
+  const needsProject = !editBooking && !!missingNamespace && !targetNamespace;
 
   const utcOffset = getUtcOffsetHours(start);
 
-  const adjustCount = (type: string, delta: number) => {
+  const dates = getDateRange(start, end);
+  const getMaxAvailable = (resourceType: string): number =>
+    maxAvailable(bookings, gpuResources.find((r) => r.type === resourceType), dates, editBooking?.id);
+
+  // The requested counts, capped at what is available (a clicked unit or a changed date range
+  // can leave more than that in the state).
+  const requested: Record<string, number> = {};
+  for (const [type, count] of Object.entries(resources)) {
+    const n = Math.min(count, getMaxAvailable(type));
+    if (n > 0) requested[type] = n;
+  }
+
+  const setCount = (type: string, value: number) => {
+    const next = Math.max(0, Math.min(getMaxAvailable(type), value));
     setResources((prev) => {
-      const current = prev[type] || 0;
-      const next = Math.max(0, current + delta);
       if (next === 0) {
         const { [type]: _, ...rest } = prev;
         return rest;
@@ -91,28 +143,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
     });
   };
 
-  const getMaxAvailable = (resourceType: string): number => {
-    const gpu = gpuResources.find((r) => r.type === resourceType);
-    if (!gpu) return 0;
-    const [sy, sm, sd] = start.split('-').map(Number);
-    const [ey, em, ed] = end.split('-').map(Number);
-    const startD = new Date(sy, sm - 1, sd);
-    const endD = new Date(ey, em - 1, ed);
-    let minAvail = gpu.count;
-    for (const d = new Date(startD); d <= endD; d.setDate(d.getDate() + 1)) {
-      const y = d.getFullYear();
-      const m = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      const dateStr = `${y}-${m}-${day}`;
-      const reservedCount = bookings.filter(
-        (b) => b.resource === resourceType && b.date === dateStr && b.slotType === 'full' && b.source === 'reserved',
-      ).length;
-      minAvail = Math.min(minAvail, gpu.count - reservedCount);
-    }
-    return Math.max(0, minAvail);
-  };
-
-  const totalResources = Object.values(resources).reduce((s, c) => s + c, 0);
+  const totalResources = Object.values(requested).reduce((s, c) => s + c, 0);
   const isFullDay = startHourLocal === 0 && endHourLocal === 24;
   const startHourUtc = ((startHourLocal - utcOffset) % 24 + 24) % 24;
   const endHourUtc = endHourLocal === 24 ? 24 : ((endHourLocal - utcOffset) % 24 + 24) % 24;
@@ -120,29 +151,35 @@ const BookingModal: React.FC<BookingModalProps> = ({
   const gpuEquivMap: Record<string, number> = {};
   for (const r of gpuResources) gpuEquivMap[r.type] = r.gpuEquivalent;
 
-  const gpuEquivTotal = Object.entries(resources).reduce(
+  const gpuEquivTotal = Object.entries(requested).reduce(
     (sum, [type, count]) => sum + count * (gpuEquivMap[type] || 0),
     0,
   );
 
   const handleSubmit = async () => {
-    if (totalResources === 0) return;
-    if (namespaceInvalid) return;
+    if (totalResources === 0 || needsProject) return;
     setSubmitting(true);
     setError(null);
     try {
       await onSubmit(
-        resources,
+        requested,
         start,
         end,
         description,
         startHourLocal,
         endHourLocal,
         utcOffset,
-        bookAsSystem ? targetNamespace.trim() : undefined,
+        selectedTarget,
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create bookings');
+      const message = e instanceof Error ? e.message : 'Failed to create bookings';
+      setError(
+        message === 'user_namespace_missing'
+          ? 'Your namespace does not exist and cannot be created for you. Ask an administrator to create it.'
+          : editBooking && message === 'no_slots_available'
+            ? 'Not enough free units for these changes. Your reservation is unchanged.'
+            : message,
+      );
       setSubmitting(false);
     }
   };
@@ -208,45 +245,101 @@ const BookingModal: React.FC<BookingModalProps> = ({
               </SplitItem>
             </Split>
             {!isFullDay && (
-              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, marginTop: '4px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '4px' }}>
                 UTC: {formatHour(startHourUtc)} &mdash; {endHourUtc === 24 ? '00:00 +1d' : formatHour(endHourUtc)}
               </div>
             )}
           </FormGroup>
 
           {!editBooking && (
-            <FormGroup label="Book as" fieldId="book-as">
-              <Radio
-                id="book-as-self"
-                name="book-as"
-                label={`Myself${username ? ` (${username})` : ''}`}
-                isChecked={!bookAsSystem}
-                onChange={() => setBookAsSystem(false)}
-              />
-              <Radio
-                id="book-as-system"
-                name="book-as"
-                label="System namespace"
-                description="Reserve capacity for a namespace rather than for yourself (e.g. shared model serving). You must be an administrator of the target namespace."
-                isChecked={bookAsSystem}
-                onChange={() => setBookAsSystem(true)}
-              />
-              {bookAsSystem && (
-                <TextInput
-                  id="target-namespace"
+            <FormGroup label="Book for" fieldId="book-for">
+              {nsStatus === 'loading' && (
+                <FormSelect id="book-for" value="" isDisabled aria-label="Book for" style={{ maxWidth: '320px' }}>
+                  <FormSelectOption value="" label="Loading your projects…" />
+                </FormSelect>
+              )}
+              {nsStatus === 'loaded' && (
+                <FormSelect
+                  id="book-for"
                   value={targetNamespace}
                   onChange={(_e, val) => setTargetNamespace(val)}
-                  placeholder="e.g. demo-maas"
-                  aria-label="Target namespace"
-                  style={{ marginTop: '8px', maxWidth: '320px' }}
-                />
+                  isDisabled={namespaces.length < (missingNamespace ? 1 : 2)}
+                  aria-describedby={
+                    [
+                      missingNamespace && 'book-for-missing-namespace',
+                      selectedNamespace?.needsKueueLabel && 'book-for-kueue-warning',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
+                  aria-label="Book for"
+                  style={{ maxWidth: '320px' }}
+                >
+                  {/* not `missingNamespace &&`: FormSelect crashes on an empty string child */}
+                  {!!missingNamespace && (
+                    <FormSelectOption
+                      value=""
+                      label={namespaces.length > 0 ? 'Select a project' : 'No project available'}
+                      isPlaceholder
+                      isDisabled
+                    />
+                  )}
+                  {namespaces.map((n) => (
+                    <FormSelectOption
+                      key={n.name}
+                      value={n.name}
+                      label={n.default ? `${n.name} (my namespace)` : n.name}
+                    />
+                  ))}
+                </FormSelect>
+              )}
+              {nsStatus === 'loaded' && missingNamespace && (
+                <FormHelperText>
+                  <HelperText isLiveRegion>
+                    <HelperTextItem variant="warning" id="book-for-missing-namespace">
+                      Your namespace <strong>{missingNamespace}</strong> does not exist and cannot be created for you.{' '}
+                      {namespaces.length > 0
+                        ? 'Select a project you administer, or ask an administrator to create your namespace.'
+                        : 'Ask an administrator to create it, or to make you an administrator of a project.'}
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
+              )}
+              {nsStatus === 'loaded' && selectedNamespace?.needsKueueLabel && (
+                <FormHelperText>
+                  <HelperText isLiveRegion>
+                    <HelperTextItem variant="warning" id="book-for-kueue-warning">
+                      <strong>{selectedNamespace.name}</strong> is not managed by Kueue yet. When this reservation
+                      starts, the plugin adds it to Kueue: pods created in it afterwards wait in a Kueue queue and
+                      can be preempted when they run beyond a reservation. Pods already running are not affected.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
+              )}
+              {nsStatus === 'error' && (
+                <FormHelperText>
+                  <HelperText>
+                    <HelperTextItem variant="warning">
+                      Could not load your projects. This booking goes to your own namespace.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
+              )}
+              {nsStatus === 'loaded' && nsTruncated && (
+                <FormHelperText>
+                  <HelperText>
+                    <HelperTextItem variant="indeterminate">
+                      You can see too many projects to check them all: some projects you administer may be missing.
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
               )}
             </FormGroup>
           )}
 
           <FormGroup label="Resources" fieldId="resources">
             {gpuResources.map((r) => {
-              const count = resources[r.type] || 0;
+              const count = requested[r.type] || 0;
               const maxAvail = getMaxAvailable(r.type);
               const equiv = r.gpuEquivalent;
 
@@ -266,7 +359,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
                 >
                   <div>
                     <div style={{ fontSize: '14px', fontWeight: 500 }}>{r.name}</div>
-                    <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                    <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {maxAvail} of {r.count} available
                       {equiv < 1 && ` \u00B7 ${equiv} GPU equiv each`}
                     </div>
@@ -275,21 +368,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
                     value={count}
                     min={0}
                     max={maxAvail}
-                    onMinus={() => adjustCount(r.type, -1)}
-                    onPlus={() => adjustCount(r.type, 1)}
+                    onMinus={() => setCount(r.type, count - 1)}
+                    onPlus={() => setCount(r.type, count + 1)}
                     onChange={(e) => {
                       const val = Number((e.target as HTMLInputElement).value);
-                      if (!isNaN(val)) {
-                        const clamped = Math.max(0, Math.min(maxAvail, val));
-                        setResources((prev) => {
-                          if (clamped === 0) {
-                            const { [r.type]: _, ...rest } = prev;
-                            return rest;
-                          }
-                          return { ...prev, [r.type]: clamped };
-                        });
-                      }
+                      if (!isNaN(val)) setCount(r.type, val);
                     }}
+                    plusBtnProps={{ isDisabled: count >= maxAvail }}
                     minusBtnAriaLabel="Decrease"
                     plusBtnAriaLabel="Increase"
                     inputAriaLabel={`${r.name} count`}
@@ -299,7 +384,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
               );
             })}
             {gpuEquivTotal > 0 && (
-              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7, textAlign: 'right', marginTop: '4px' }}>
+              <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', textAlign: 'right', marginTop: '4px' }}>
                 Total: {gpuEquivTotal % 1 === 0 ? gpuEquivTotal : gpuEquivTotal.toFixed(2)} GPU equivalents
               </div>
             )}
@@ -327,13 +412,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
         <Button
           variant="primary"
           onClick={handleSubmit}
-          isDisabled={submitting || totalResources === 0 || namespaceInvalid}
+          isDisabled={submitting || totalResources === 0 || needsProject || (!editBooking && nsStatus === 'loading')}
           isLoading={submitting}
         >
           {editBooking
             ? 'Save Changes'
-            : bookAsSystem && targetNamespace.trim()
-              ? `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''} for ${targetNamespace.trim()}`
+            : selectedTarget
+              ? `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''} for ${selectedTarget}`
               : `Book ${totalResources} resource${totalResources !== 1 ? 's' : ''}`}
         </Button>
         <Button variant="link" onClick={onClose}>

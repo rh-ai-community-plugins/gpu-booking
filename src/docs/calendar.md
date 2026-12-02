@@ -6,7 +6,7 @@
 
 ## Mini Calendar
 
-The mini calendar at the top of the main content area shows a full month grid (Sunday to Saturday). It provides a quick overview of booking activity and lets you select dates for the booking grid below.
+The mini calendar, below the GPU Usage Overview, shows a full month grid (Sunday to Saturday). It provides a quick overview of booking activity and lets you select dates for the booking grid below.
 
 ![images/calendar.png](images/calendar.png)
 
@@ -16,7 +16,7 @@ Today's date is highlighted with a **TODAY** badge and a red ring. The app alway
 
 ### GPU usage badges
 
-Each day shows a small badge with the GPU equivalent usage for that day across all resource types (e.g. `4/16`). A red badge means the day is fully booked. This gives you an at-a-glance view of how busy each day is.
+Each day with bookings shows a small badge with the GPU equivalents booked or in use that day across all resource types (e.g. `4/16`). A red badge means every GPU is booked or in use. This gives you an at-a-glance view of how busy each day is.
 
 ### Selecting dates
 
@@ -25,27 +25,25 @@ Each day shows a small badge with the GPU equivalent usage for that day across a
 - **Shift+click** to select a range from the last clicked date to this one
 - **Shift+Ctrl+click** to add a range to your existing selection
 
-Selected dates are highlighted with a red ring. The booking grid below shows only the selected dates.
+Selected dates are highlighted (today keeps its red ring). The booking grid below shows only the selected dates.
 
-### Right-click context menu
+### Booking the selected dates
 
-Right-click on any bookable date to open a context menu with the **Book GPU** option. This opens the booking modal pre-filled with your selected date range.
+Click **Book GPU** under the calendar to open the booking dialog pre-filled with your selected date range (past dates are skipped). Right-clicking a current or future date and choosing **Book GPU** does the same.
 
 ### Weekend dates
 
-Saturday and Sunday appear with a lighter background. You can still book GPU resources on weekends.
+Saturday and Sunday appear with a shaded background. You can still book GPU resources on weekends.
 
 ---
 
 ## Month Navigation
 
-Use the left and right arrow buttons next to the month/year title to navigate between months.
-
-![images/month-nav.png](images/month-nav.png)
+Use the left and right arrow buttons next to the month/year title to navigate between months. Changing month clears the date selection.
 
 ### Booking window
 
-You can only navigate forward within the configured booking window (default: 30 days from today). Dates beyond the window appear greyed out in the calendar and have no Reserve buttons in the grid.
+You can only navigate forward within the configured booking window (default: 30 days from today). Dates beyond the window appear greyed out in the calendar and cannot be selected.
 
 ### Back to today
 
@@ -57,9 +55,9 @@ When viewing a month other than the current one, a **Back to today** link appear
 
 The **My Bookings** button in the header lets you quickly find all your reservations:
 
-1. Click **My Bookings** to select all dates where you have reserved bookings and navigate to the earliest month
-2. The button highlights red while active
-3. Click **My Bookings** again (or click any calendar date) to deselect and return to today
+1. Click **My Bookings** to select all dates and GPU types where you have reserved bookings (including those you made for a project) and navigate to the earliest month
+2. The button is highlighted while active
+3. Click **My Bookings** again to return to today, or click any calendar date to show that date
 
 This is useful when you have bookings spread across multiple dates or months and want to review them all at once.
 
@@ -69,7 +67,7 @@ This is useful when you have bookings spread across multiple dates or months and
 
 ## GPU Usage Overview
 
-The GPU Usage Overview panel shows a visual breakdown for the selected date.
+The GPU Usage Overview panel shows a visual breakdown for the selected date (the first one selected when there are several).
 
 ![images/gpu-usage-panel.png](images/gpu-usage-panel.png)
 
@@ -81,11 +79,12 @@ Each resource type has a horizontal bar showing:
 |--------|---------|
 | Red | Reserved bookings (user-created) |
 | Green | Consumed bookings (auto-synced from Kueue workloads) |
-| Light grey | Free / available |
+| Orange | Outside Kueue: GPUs in use by pods Kueue does not manage (see [Kueue & Auto-Bookings](kueue)) |
+| Grey | Free / available |
 
-### Per-unit dots
+### Per-unit details
 
-Below each bar, individual dots represent each GPU unit. Hover over a dot to see who has booked that specific unit.
+Each bar, and the strip of small segments below it, has one segment per GPU unit. Hover over a segment to see who has booked or uses that unit.
 
 ### Selecting a date
 
@@ -102,4 +101,4 @@ When your local date differs from the UTC date (e.g. it is April 8 in GMT+10 but
 ## Next Steps
 
 - [Making Bookings](making-bookings) -- reserve and cancel GPU slots
-- [Slot Types & Conflicts](slots-and-conflicts) -- understand how booking conflicts work
+- [Slots & Conflicts](slots-and-conflicts) -- understand how booking conflicts work

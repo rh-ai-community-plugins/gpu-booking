@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 func TestCreateBooking(t *testing.T) {
@@ -272,6 +272,36 @@ func TestGetBookings(t *testing.T) {
 	}
 	if _, ok := resp.ActiveReservations["testuser"]; !ok {
 		t.Error("expected testuser in activeReservations")
+	}
+}
+
+// The active reservation shown in the UI must use the same sanitized name as
+// the ClusterQueue the sync creates.
+func TestGetBookingsActiveReservationSanitizedName(t *testing.T) {
+	setupTestDB(t)
+	db := database.DB()
+
+	today := time.Now().UTC().Format("2006-01-02")
+	_, err := db.Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"booking-1", "Alice.Smith@example.com", "", "nvidia.com/gpu", 0, today, "full", "now", database.SourceReserved, "desc", 0, 24, 0, database.BookingTypeUser,
+	)
+	if err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+
+	req := reqWithUser(httptest.NewRequest(http.MethodGet, "/bookings", nil), testUser())
+	w := httptest.NewRecorder()
+	GetBookings(w, req)
+
+	var resp struct {
+		ActiveReservations map[string]string `json:"activeReservations"`
+	}
+	if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := resp.ActiveReservations["Alice.Smith@example.com"]; got != "user-alice-smith" {
+		t.Errorf("activeReservations = %q, want user-alice-smith", got)
 	}
 }
 
@@ -889,4 +919,274 @@ func TestBulkBookingHalfHourOffset(t *testing.T) {
 	if resp.Bookings[0].UtcOffset != 5.75 {
 		t.Errorf("UtcOffset = %v, want 5.75", resp.Bookings[0].UtcOffset)
 	}
+}
+
+func TestBulkBookingHandlerPreferredSlotOverridesConsumed(t *testing.T) {
+	setupTestDB(t)
+	db := database.DB()
+
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	// Unit 0 is free, unit 2 is consumed: Override on unit 2 must replace it.
+	db.Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		"consumed-2", "kueue-user", "", "nvidia.com/gpu", 2, date, "full", "now", database.SourceConsumed, "", 0, 24, 0, database.BookingTypeUser,
+	)
+
+	body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24,"preferredSlots":{"nvidia.com/gpu":2}}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Bookings []database.Booking `json:"bookings"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Bookings) != 1 || resp.Bookings[0].SlotIndex != 2 {
+		t.Fatalf("bookings = %+v, want one booking on unit 2", resp.Bookings)
+	}
+	var n int
+	db.QueryRow("SELECT COUNT(*) FROM bookings WHERE id = 'consumed-2'").Scan(&n)
+	if n != 0 {
+		t.Error("consumed booking on unit 2 was not replaced")
+	}
+}
+
+func TestBulkBookingHandlerRejectsDatesOutsideWindow(t *testing.T) {
+	setupTestDB(t)
+	for _, date := range []string{
+		time.Now().AddDate(0, 0, -3).Format("2006-01-02"),
+		time.Now().AddDate(0, 0, BookingWindowDays+3).Format("2006-01-02"),
+	} {
+		body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `"}`
+		w := httptest.NewRecorder()
+		BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("date %s: status = %d, want 400; body = %s", date, w.Code, w.Body.String())
+		}
+	}
+}
+
+// insertExternal adds an external row: a GPU in use by a pod outside Kueue.
+func insertExternal(t *testing.T, slot int, date string) string {
+	t.Helper()
+	id := fmt.Sprintf("external_serving_nvidia.com~gpu_s%d_%s", slot, date)
+	if _, err := database.DB().Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id, "serving-owner", "", "nvidia.com/gpu", slot, date, "full", "now", database.SourceExternal, "", 0, 24, 0, database.BookingTypeUser,
+	); err != nil {
+		t.Fatalf("insert external: %v", err)
+	}
+	return id
+}
+
+func externalExists(t *testing.T, id string) bool {
+	t.Helper()
+	var n int
+	database.DB().QueryRow("SELECT COUNT(*) FROM bookings WHERE id = ? AND source = ?", id, database.SourceExternal).Scan(&n)
+	return n == 1
+}
+
+func TestCreateBookingExternalSlotTaken(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	id := insertExternal(t, 0, date)
+
+	body := `{"resource":"nvidia.com/gpu","slotIndex":0,"date":"` + date + `","slotType":"full"}`
+	w := httptest.NewRecorder()
+	CreateBooking(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "slot_taken") {
+		t.Fatalf("status = %d, body = %s; want 409 slot_taken", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row evicted")
+	}
+}
+
+func TestBulkBookingHandlerSkipsExternal(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	id := insertExternal(t, 0, date)
+
+	// The clicked unit (preferred) is the external one: the next unit is booked.
+	body := `{"resources":{"nvidia.com/gpu":1},"preferredSlots":{"nvidia.com/gpu":0},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Bookings []database.Booking `json:"bookings"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Bookings) != 1 || resp.Bookings[0].SlotIndex != 1 {
+		t.Errorf("bookings = %+v, want one on unit 1", resp.Bookings)
+	}
+	if !externalExists(t, id) {
+		t.Error("external row evicted")
+	}
+}
+
+func TestBulkBookingHandlerExternalFillsAll(t *testing.T) {
+	setupTestDB(t)
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+	for i := range 8 {
+		insertExternal(t, i, date)
+	}
+
+	body := `{"resources":{"nvidia.com/gpu":1},"startDate":"` + date + `","endDate":"` + date + `","startHour":0,"endHour":24}`
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), testUser()))
+
+	if w.Code != http.StatusConflict {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusConflict)
+	}
+}
+
+func TestDeleteBookingExternalForbidden(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	DeleteBooking(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/bookings?id="+id, nil), testUser()))
+
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "external_booking") {
+		t.Errorf("status = %d, body = %s; want 403 external_booking", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}
+
+func TestBulkCancelHandlerExternalBooking(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	BulkCancelHandler(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/bookings/bulk/cancel", strings.NewReader(`{"ids":["`+id+`"]}`)), testUser()))
+
+	var resp struct {
+		Deleted []string `json:"deleted"`
+		Errors  []string `json:"errors"`
+	}
+	json.NewDecoder(w.Body).Decode(&resp)
+	if len(resp.Deleted) != 0 || len(resp.Errors) != 1 || !strings.HasSuffix(resp.Errors[0], ": external_booking") {
+		t.Errorf("resp = %+v, want one external_booking error", resp)
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}
+
+func TestAdminDeleteBookingExternalRefused(t *testing.T) {
+	setupTestDB(t)
+	id := insertExternal(t, 0, time.Now().Format("2006-01-02"))
+
+	w := httptest.NewRecorder()
+	AdminDeleteBooking(w, reqWithUser(httptest.NewRequest(http.MethodDelete, "/admin/bookings?id="+id, nil), testAdmin()))
+
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "external_booking") {
+		t.Errorf("status = %d, body = %s; want 403 external_booking", w.Code, w.Body.String())
+	}
+	if !externalExists(t, id) {
+		t.Error("external row deleted")
+	}
+}
+
+func bulkEdit(t *testing.T, user *UserInfo, id, date string, count int) *httptest.ResponseRecorder {
+	t.Helper()
+	body := fmt.Sprintf(`{"resources":{"nvidia.com/gpu":%d},"startDate":"%s","endDate":"%s","description":"edited","startHour":0,"endHour":24,"replaceId":"%s"}`, count, date, date, id)
+	w := httptest.NewRecorder()
+	BulkBookingHandler(w, reqWithUser(httptest.NewRequest(http.MethodPost, "/bookings/bulk", strings.NewReader(body)), user))
+	return w
+}
+
+func insertReserved(t *testing.T, id, owner, email string, slot int, date, bookingType string) {
+	t.Helper()
+	if _, err := database.DB().Exec(
+		"INSERT INTO bookings ("+database.BookingColumns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+		id, owner, email, "nvidia.com/gpu", slot, date, "full", "now", database.SourceReserved, "", 0, 24, 0, bookingType,
+	); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func countBookings(t *testing.T, where string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := database.DB().QueryRow("SELECT COUNT(*) FROM bookings WHERE "+where, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func TestBulkBookingHandlerEdit(t *testing.T) {
+	date := time.Now().AddDate(0, 0, 1).Format("2006-01-02")
+
+	t.Run("replaces the booking on a full day", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		for i := 1; i < 8; i++ {
+			insertReserved(t, fmt.Sprintf("booking-%d", i+1), "alice", "", i, date, database.BookingTypeUser)
+		}
+		if w := bulkEdit(t, testUser(), "booking-1", date, 1); w.Code != http.StatusCreated {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 0 || countBookings(t, "user = 'testuser' AND description = 'edited'") != 1 {
+			t.Error("original not replaced by the edited booking")
+		}
+	})
+
+	t.Run("keeps the original when not everything fits", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		for i := 1; i < 7; i++ {
+			insertReserved(t, fmt.Sprintf("booking-%d", i+1), "alice", "", i, date, database.BookingTypeUser)
+		}
+		// 2 units free once the original is released
+		if w := bulkEdit(t, testUser(), "booking-1", date, 3); w.Code != http.StatusConflict {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 1 || countBookings(t, "user = 'testuser'") != 1 {
+			t.Error("original booking changed by a refused edit")
+		}
+	})
+
+	t.Run("keeps the original when nothing is requested", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "testuser", "", 0, date, database.BookingTypeUser)
+		if w := bulkEdit(t, testUser(), "booking-1", date, 0); w.Code != http.StatusConflict {
+			t.Fatalf("status = %d; body = %s", w.Code, w.Body.String())
+		}
+		if countBookings(t, "id = 'booking-1'") != 1 {
+			t.Error("original booking removed")
+		}
+	})
+
+	t.Run("refuses bookings that are not the user's own", func(t *testing.T) {
+		setupTestDB(t)
+		insertReserved(t, "booking-1", "alice", "", 0, date, database.BookingTypeUser)
+		insertReserved(t, "booking-2", "team-a", "testuser", 1, date, database.BookingTypeSystem)
+		insertReserved(t, "booking-3", "testuser", "", 2, date, database.BookingTypeUser)
+		insertReserved(t, "booking-4", "testuser", "", 3, date, database.BookingTypeSystem)
+		if _, err := database.DB().Exec("UPDATE bookings SET source = ? WHERE id = 'booking-3'", database.SourceConsumed); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			id   string
+			user *UserInfo
+		}{{"booking-3", testUser()}, {"booking-4", testUser()}, {"booking-1", testUser()}, {"booking-1", testAdmin()}, {"booking-2", testUser()}, {"booking-9", testUser()}} {
+			if w := bulkEdit(t, tc.user, tc.id, date, 1); w.Code != http.StatusNotFound {
+				t.Errorf("%s by %s: status = %d, want 404", tc.id, tc.user.Username, w.Code)
+			}
+		}
+		if countBookings(t, "1 = 1") != 4 {
+			t.Error("bookings changed by refused edits")
+		}
+		if w := bulkEdit(t, testUser(), "bad id", date, 1); w.Code != http.StatusBadRequest {
+			t.Errorf("invalid id: status = %d, want 400", w.Code)
+		}
+	})
 }

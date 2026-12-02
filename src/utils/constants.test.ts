@@ -9,12 +9,55 @@ import {
   formatHour,
   getUtcOffsetHours,
   isPastDate,
+  isCancellable,
   buildGpuEquivalentMap,
   totalGpuEquivalents,
+  gpuModelSummary,
   getResourceColor,
   isSystemBooking,
+  blocksBooking,
+  maxAvailable,
   FALLBACK_GPU_RESOURCES,
 } from './constants';
+import type { Booking } from './constants';
+
+describe('maxAvailable', () => {
+  const gpu = { type: 'nvidia-l4/nvidia.com/gpu', count: 3 };
+  const row = (id: string, slotIndex: number, date: string, source: string): Booking =>
+    ({ id, resource: gpu.type, slotIndex, date, slotType: 'full', source }) as Booking;
+
+  it('is 0 when every unit is in use outside Kueue', () => {
+    const bookings = [0, 1, 2].map((i) => row(`e${i}`, i, '2026-12-02', 'external'));
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'])).toBe(0);
+  });
+
+  it('subtracts reserved and external units on the busiest date, not consumed ones', () => {
+    const bookings = [
+      row('r0', 0, '2026-12-02', 'reserved'),
+      row('c1', 1, '2026-12-02', 'consumed'),
+      row('e1', 1, '2026-12-03', 'external'),
+      row('e2', 2, '2026-12-03', 'external'),
+      row('x', 0, '2026-12-02', 'reserved'), // another resource below
+    ];
+    bookings[4] = { ...bookings[4], resource: 'other' };
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'])).toBe(2);
+    expect(maxAvailable(bookings, gpu, ['2026-12-02', '2026-12-03'])).toBe(1);
+  });
+
+  it('leaves out the booking being edited, and is 0 for an unknown resource', () => {
+    const bookings = [0, 1, 2].map((i) => row(`r${i}`, i, '2026-12-02', 'reserved'));
+    expect(maxAvailable(bookings, gpu, ['2026-12-02'], 'r1')).toBe(1);
+    expect(maxAvailable(bookings, undefined, ['2026-12-02'])).toBe(0);
+  });
+});
+
+describe('blocksBooking', () => {
+  it('blocks reserved units and units in use outside Kueue, not consumed ones', () => {
+    expect(blocksBooking({ source: 'reserved' })).toBe(true);
+    expect(blocksBooking({ source: 'external' })).toBe(true);
+    expect(blocksBooking({ source: 'consumed' })).toBe(false);
+  });
+});
 
 describe('isSystemBooking', () => {
   it('returns true only for system bookings', () => {
@@ -149,6 +192,30 @@ describe('buildGpuEquivalentMap', () => {
   });
 });
 
+describe('gpuModelSummary', () => {
+  const gpu = (name: string, type: string, resource?: string) => ({ name, type, resource, count: 1, share: 1, gpuEquivalent: 1 });
+
+  it('names the single model and MIG partitioning', () => {
+    expect(gpuModelSummary([gpu('NVIDIA H200 Full GPU', 'nvidia.com/gpu'), gpu('MIG 1g.18gb', 'nvidia.com/mig-1g.18gb')])).toBe(
+      'NVIDIA H200 with MIG partitioning',
+    );
+  });
+
+  it('lists every model on a mixed cluster', () => {
+    expect(
+      gpuModelSummary([
+        gpu('NVIDIA L4 Full GPU', 'nvidia-l4/nvidia.com/gpu', 'nvidia.com/gpu'),
+        gpu('NVIDIA L40S Full GPU', 'nvidia-l40s/nvidia.com/gpu', 'nvidia.com/gpu'),
+        gpu('Tesla T4 Full GPU', 'tesla-t4/nvidia.com/gpu', 'nvidia.com/gpu'),
+      ]),
+    ).toBe('NVIDIA L4, NVIDIA L40S, Tesla T4');
+  });
+
+  it('is empty without resources', () => {
+    expect(gpuModelSummary([])).toBe('');
+  });
+});
+
 describe('totalGpuEquivalents', () => {
   it('sums count * gpuEquivalent for all resources', () => {
     // 8*1.0 = 8
@@ -166,7 +233,7 @@ describe('totalGpuEquivalents', () => {
 
 describe('getResourceColor', () => {
   it('returns known color for nvidia.com/gpu', () => {
-    expect(getResourceColor('nvidia.com/gpu')).toBe('#0066CC');
+    expect(getResourceColor('nvidia.com/gpu')).toBe('#2F7FD6');
   });
 
   it('returns consistent color for unknown resource type', () => {
@@ -209,6 +276,19 @@ describe('getUtcOffsetHours', () => {
     const date = new Date(2025, 5, 15);
     const expected = -date.getTimezoneOffset() / 60;
     expect(getUtcOffsetHours('2025-06-15')).toBe(expected);
+  });
+});
+
+describe('isCancellable', () => {
+  const own = { user: 'alice', email: '', source: 'reserved', date: todayStr() };
+  it('keeps own bookings and project bookings the user created, from today on', () => {
+    expect(isCancellable(own, 'alice')).toBe(true);
+    expect(isCancellable({ ...own, user: 'team-a', email: 'alice' }, 'alice')).toBe(true);
+  });
+  it('leaves out past dates, other users and consumed bookings', () => {
+    expect(isCancellable({ ...own, date: '2020-01-01' }, 'alice')).toBe(false);
+    expect(isCancellable({ ...own, user: 'bob' }, 'alice')).toBe(false);
+    expect(isCancellable({ ...own, source: 'consumed' }, 'alice')).toBe(false);
   });
 });
 

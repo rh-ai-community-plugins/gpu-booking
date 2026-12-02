@@ -46,21 +46,6 @@ export interface BookingsResponse {
 
 export const getBookings = () => request<BookingsResponse>('/bookings');
 
-export interface BookingRequest {
-  resource: string;
-  slotIndex: number;
-  date: string;
-  slotType: string;
-  description?: string;
-  startHour?: number;
-  endHour?: number;
-  utcOffset?: number;
-  targetNamespace?: string;
-}
-
-export const createBooking = (data: BookingRequest) =>
-  request<Booking>('/bookings', { method: 'POST', body: JSON.stringify(data) });
-
 export interface BulkBookingRequest {
   resources: Record<string, number>;
   startDate: string;
@@ -70,15 +55,41 @@ export interface BulkBookingRequest {
   endHour: number;
   utcOffset: number;
   targetNamespace?: string;
+  // resource -> unit tried first on each date (the grid cell clicked)
+  preferredSlots?: Record<string, number>;
+  // the user's own booking being edited: replaced only if everything can be booked
+  replaceId?: string;
 }
 
 export interface BulkBookingResponse {
   bookings: Booking[];
-  errors: string[];
+  // what could not be booked, null when everything was
+  errors: string[] | null;
 }
 
 export const createBulkBooking = (data: BulkBookingRequest) =>
   request<BulkBookingResponse>('/bookings/bulk', { method: 'POST', body: JSON.stringify(data) });
+
+// Namespaces the current user can book for: their own (default) first, then
+// the dashboard projects they administer.
+export interface BookableNamespace {
+  name: string;
+  default: boolean;
+  // true for an existing project not yet managed by Kueue: the plugin adds the
+  // kueue.openshift.io/managed label when a reservation for it starts
+  needsKueueLabel?: boolean;
+}
+
+export interface NamespacesResponse {
+  namespaces: BookableNamespace[];
+  // true when not every visible project could be checked
+  truncated?: boolean;
+  // the user's own namespace, when it does not exist and they may not create
+  // it: it is not in namespaces
+  missingNamespace?: string;
+}
+
+export const getNamespaces = () => request<NamespacesResponse>('/namespaces');
 
 export const cancelBooking = (id: string) =>
   request<{ status: string }>(`/bookings?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
@@ -92,6 +103,13 @@ export const bulkCancelBookings = (ids: string[]) =>
   request<BulkCancelResponse>('/bookings/bulk/cancel', { method: 'DELETE', body: JSON.stringify({ ids }) });
 
 // Admin
+// What non-admins do not see in the booking pages
+export interface PrivacySettings {
+  hideNamespaces: boolean;
+  hideUsers: boolean;
+  hideDescriptions: boolean;
+}
+
 export interface AdminResponse {
   bookings: Booking[];
   total: number;
@@ -100,6 +118,7 @@ export interface AdminResponse {
   config: ConfigResponse;
   totalSlots: number;
   reservationSyncEnabled: boolean;
+  privacy: PrivacySettings;
 }
 
 export const adminGetBookings = (params: {
@@ -137,9 +156,29 @@ export const adminToggleReservationSync = (enabled: boolean) =>
     body: JSON.stringify({ enabled }),
   });
 
+// Only the settings sent are changed
+export const adminSetPrivacy = (changes: Partial<PrivacySettings>) =>
+  request<PrivacySettings>('/admin/privacy', { method: 'POST', body: JSON.stringify(changes) });
+
 // GPU Discovery
+export interface DiscoveredFlavor {
+  name: string;
+  product: string;
+  nodeLabels?: Record<string, string>;
+  exists: boolean;
+  cpu: number;
+  memory: number;
+}
+
 export const adminTriggerDiscovery = () =>
-  request<{ status: string; resources: GPUResource[]; totalCpu: number; totalMemory: number; flavorName: string }>('/admin/discover', { method: 'POST' });
+  request<{
+    status: string;
+    resources: GPUResource[];
+    totalCpu: number;
+    totalMemory: number;
+    flavorName: string;
+    flavors: DiscoveredFlavor[];
+  }>('/admin/discover', { method: 'POST' });
 
 // Database export/import
 export async function adminExportDatabase(): Promise<void> {

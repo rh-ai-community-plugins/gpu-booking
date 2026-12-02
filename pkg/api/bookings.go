@@ -4,13 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 // namespaceExistsFn verifies a namespace exists in the cluster for system
@@ -21,6 +23,37 @@ var namespaceExistsFn = func(ns string) (bool, error) {
 		return true, nil
 	}
 	return kube.NamespaceExists(ns)
+}
+
+// ensureUserNamespaceFn makes sure the namespace a user booking applies to
+// exists, creating it as the user (ProjectRequest) when provisioning is on.
+// Returns an error message and HTTP status on failure, or "" on success.
+// Skipped without a Kubernetes client (local development). Overridden in tests.
+var ensureUserNamespaceFn = func(r *http.Request, user *UserInfo) (string, int) {
+	if !kube.K8sAvailable() {
+		return "", 0
+	}
+	ns := kube.UserNamespace(user.Username)
+	exists, err := kube.NamespaceExists(ns)
+	if err != nil {
+		slog.Error("user namespace check failed", "namespace", ns, "error", err)
+		return "namespace_check_failed", http.StatusInternalServerError
+	}
+	if exists {
+		return "", 0
+	}
+	if !kube.NamespaceProvisioning {
+		return "user_namespace_missing", http.StatusBadRequest
+	}
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if err := kube.CreateUserProject(ns, token); err != nil {
+		if errors.Is(err, kube.ErrNamespaceCreateForbidden) {
+			return "user_namespace_missing", http.StatusBadRequest
+		}
+		slog.Error("user namespace creation failed", "namespace", ns, "error", err)
+		return "namespace_create_failed", http.StatusInternalServerError
+	}
+	return "", 0
 }
 
 // validateSystemBookingTarget validates a system booking target namespace and
@@ -36,6 +69,11 @@ func validateSystemBookingTarget(ctx context.Context, user *UserInfo, target str
 		return "namespace_check_failed", http.StatusInternalServerError
 	}
 	if !exists {
+		// Same answer as for an existing namespace: whether a hidden one
+		// exists must not show.
+		if newRedactor(ctx, user).hidesNamespace(target) {
+			return fmt.Sprintf("you are not an admin of namespace %s", target), http.StatusForbidden
+		}
 		return "namespace_not_found", http.StatusBadRequest
 	}
 	allowed, err := namespaceAdminFn(ctx, user, target)
@@ -46,7 +84,39 @@ func validateSystemBookingTarget(ctx context.Context, user *UserInfo, target str
 	if !allowed {
 		return fmt.Sprintf("you are not an admin of namespace %s", target), http.StatusForbidden
 	}
+	return checkReservationQueue(target)
+}
+
+// clusterQueueConflictFn reports whether a ClusterQueue the plugin does not
+// manage already has the name of a namespace's reservation queue. Skipped
+// without a Kubernetes client (local development). Overridden in tests.
+var clusterQueueConflictFn = func(ns string) (bool, error) {
+	if !kube.K8sAvailable() {
+		return false, nil
+	}
+	return kube.UnmanagedClusterQueueExists(ns)
+}
+
+// checkReservationQueue refuses bookings for a namespace whose reservation
+// ClusterQueue (named after the namespace) could not be created because an
+// unmanaged ClusterQueue has that name. Returns "" on success.
+func checkReservationQueue(ns string) (string, int) {
+	conflict, err := clusterQueueConflictFn(ns)
+	if err != nil {
+		slog.Error("ClusterQueue check failed", "namespace", ns, "error", err)
+		return "namespace_check_failed", http.StatusInternalServerError
+	}
+	if conflict {
+		return fmt.Sprintf("a ClusterQueue named %s exists and is not managed by the plugin", ns), http.StatusConflict
+	}
 	return "", 0
+}
+
+// isSystemTarget reports whether a booking's targetNamespace makes it a
+// system booking: any namespace other than the user's own, which stays a
+// normal user booking.
+func isSystemTarget(user *UserInfo, target string) bool {
+	return target != "" && target != kube.UserNamespace(user.Username)
 }
 
 // canManageBooking reports whether the user may cancel/delete the booking
@@ -110,7 +180,10 @@ func GetBookings(w http.ResponseWriter, r *http.Request) {
 		slog.Error("failed iterating bookings", "error", err)
 	}
 
-	// Build active reservations map: user -> clusterqueue name
+	red := newRedactor(ctx, user)
+
+	// Build active reservations map: user -> clusterqueue name, without the
+	// entries that name someone hidden from the viewer
 	activeRes := map[string]string{}
 	now := time.Now().UTC()
 	for _, b := range bookings {
@@ -124,14 +197,19 @@ func GetBookings(w http.ResponseWriter, r *http.Request) {
 		utcStart := base.Add(time.Duration((float64(b.StartHour) - b.UtcOffset) * float64(time.Hour)))
 		utcEnd := base.Add(time.Duration((float64(b.EndHour) - b.UtcOffset) * float64(time.Hour)))
 		if !now.Before(utcStart) && now.Before(utcEnd) {
+			isSystem := b.BookingType == database.BookingTypeSystem
+			cq := kube.ReservationCQName(b.User, isSystem)
+			if !red.ownRow(b) && (red.hidesOwner(b.User, isSystem) || red.hidesNamespace(cq)) {
+				continue
+			}
 			if _, ok := activeRes[b.User]; !ok {
-				if b.BookingType == database.BookingTypeSystem {
-					activeRes[b.User] = "system-" + b.User
-				} else {
-					activeRes[b.User] = "user-" + b.User
-				}
+				activeRes[b.User] = cq
 			}
 		}
+	}
+
+	for i := range bookings {
+		bookings[i] = red.booking(bookings[i])
 	}
 
 	JsonResponse(w, map[string]any{
@@ -162,13 +240,13 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// System booking: creating a reservation for a namespace (e.g. shared
-	// model-serving capacity) rather than for oneself. Allowed for cluster
+	// Booking for another namespace (a project the user administers, e.g.
+	// shared model-serving capacity) is a system booking. Allowed for cluster
 	// admins and admins of the target namespace.
 	bookingType := database.BookingTypeUser
 	bookingOwner := user.Username
 	createdBy := ""
-	if req.TargetNamespace != "" {
+	if isSystemTarget(user, req.TargetNamespace) {
 		if msg, status := validateSystemBookingTarget(ctx, user, req.TargetNamespace); msg != "" {
 			HttpError(w, status, msg)
 			return
@@ -176,6 +254,12 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := checkReservationQueue(kube.UserNamespace(user.Username)); msg != "" {
+		HttpError(w, status, msg)
+		return
+	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
+		HttpError(w, status, msg)
+		return
 	}
 
 	if req.SlotType != database.SlotTypeFull {
@@ -219,7 +303,7 @@ func CreateBooking(w http.ResponseWriter, r *http.Request) {
 		if err := rows.Scan(&cID, &cSource); err != nil {
 			continue
 		}
-		if cSource == database.SourceReserved {
+		if cSource == database.SourceReserved || cSource == database.SourceExternal {
 			hasReservedConflict = true
 		}
 		conflictIDs = append(conflictIDs, cID)
@@ -322,8 +406,14 @@ func DeleteBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if source == database.SourceConsumed {
-		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": "consumed_booking"})
+	// Guessing the ID of a hidden sync row must not confirm its namespace.
+	if newRedactor(ctx, user).hidesRowID(database.Booking{ID: id, User: owner, Source: source}) {
+		HttpError(w, http.StatusNotFound, "not_found")
+		return
+	}
+
+	if source == database.SourceConsumed || source == database.SourceExternal {
+		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": source + "_booking"})
 		return
 	}
 
@@ -370,13 +460,15 @@ func BulkCancelHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	red := newRedactor(ctx, user)
 	nsAdminCache := map[string]bool{}
 	var deleted []string
 	var errors []string
 	for _, id := range req.IDs {
 		var owner, source, createdBy string
 		err := tx.QueryRowContext(ctx, "SELECT user, source, email FROM bookings WHERE id = ?", id).Scan(&owner, &source, &createdBy)
-		if err == sql.ErrNoRows {
+		// A hidden sync row answers like a missing one (see DeleteBooking).
+		if err == sql.ErrNoRows || err == nil && red.hidesRowID(database.Booking{ID: id, User: owner, Source: source}) {
 			errors = append(errors, fmt.Sprintf("%s: not_found", id))
 			continue
 		}
@@ -384,8 +476,8 @@ func BulkCancelHandler(w http.ResponseWriter, r *http.Request) {
 			errors = append(errors, fmt.Sprintf("%s: database_error", id))
 			continue
 		}
-		if source == database.SourceConsumed {
-			errors = append(errors, fmt.Sprintf("%s: consumed_booking", id))
+		if source == database.SourceConsumed || source == database.SourceExternal {
+			errors = append(errors, fmt.Sprintf("%s: %s_booking", id, source))
 			continue
 		}
 		if !canManageBooking(ctx, user, owner, createdBy, nsAdminCache) {
@@ -433,18 +525,29 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		EndHour         int            `json:"endHour"`
 		UtcOffset       float64        `json:"utcOffset"`
 		TargetNamespace string         `json:"targetNamespace"`
+		// PreferredSlots maps a resource to the unit tried first on each date
+		// (the grid cell the dialog was opened from).
+		PreferredSlots map[string]int `json:"preferredSlots"`
+		// ReplaceID is the user's own booking this request edits: it is replaced
+		// only if everything requested can be booked.
+		ReplaceID string `json:"replaceId"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		HttpError(w, http.StatusBadRequest, "invalid_request")
 		return
 	}
 
-	// System booking: creating a reservation for a namespace rather than for
-	// oneself. Allowed for cluster admins and admins of the target namespace.
+	if req.ReplaceID != "" && !IsValidBookingID(req.ReplaceID) {
+		HttpError(w, http.StatusBadRequest, "invalid_id")
+		return
+	}
+
+	// Booking for another namespace is a system booking. Allowed for cluster
+	// admins and admins of the target namespace.
 	bookingType := database.BookingTypeUser
 	bookingOwner := user.Username
 	createdBy := ""
-	if req.TargetNamespace != "" {
+	if isSystemTarget(user, req.TargetNamespace) {
 		if msg, status := validateSystemBookingTarget(ctx, user, req.TargetNamespace); msg != "" {
 			HttpError(w, status, msg)
 			return
@@ -452,6 +555,12 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		bookingType = database.BookingTypeSystem
 		bookingOwner = req.TargetNamespace
 		createdBy = user.Username
+	} else if msg, status := checkReservationQueue(kube.UserNamespace(user.Username)); msg != "" {
+		HttpError(w, status, msg)
+		return
+	} else if msg, status := ensureUserNamespaceFn(r, user); msg != "" {
+		HttpError(w, status, msg)
+		return
 	}
 
 	if req.StartDate == "" || req.EndDate == "" || len(req.Resources) == 0 {
@@ -461,6 +570,10 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 
 	if req.StartDate > req.EndDate {
 		HttpError(w, http.StatusBadRequest, "invalid_date_range")
+		return
+	}
+	if !IsValidBookingDate(req.StartDate, BookingWindowDays, req.UtcOffset) || !IsValidBookingDate(req.EndDate, BookingWindowDays, req.UtcOffset) {
+		HttpError(w, http.StatusBadRequest, "invalid_date")
 		return
 	}
 
@@ -516,6 +629,23 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
+
+	// Edit: free the original's unit first, in the same transaction.
+	if req.ReplaceID != "" {
+		res, err := tx.ExecContext(ctx,
+			"DELETE FROM bookings WHERE id = ? AND user = ? AND source = ? AND booking_type = ?",
+			req.ReplaceID, user.Username, database.SourceReserved, database.BookingTypeUser,
+		)
+		if err != nil {
+			HttpError(w, http.StatusInternalServerError, "database_error")
+			slog.Error("failed to delete the edited booking", "bookingId", req.ReplaceID, "error", err)
+			return
+		}
+		if n, err := res.RowsAffected(); err != nil || n == 0 {
+			HttpError(w, http.StatusNotFound, "not_found")
+			return
+		}
+	}
 
 	var created []database.Booking
 	var errors []string
@@ -581,7 +711,8 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 				info = &slotInfo{reserved: map[int]bool{}, consumedIDs: map[int]string{}}
 				slotMap[key] = info
 			}
-			if src == database.SourceReserved {
+			// External rows (GPUs in use outside Kueue) are never evicted.
+			if src == database.SourceReserved || src == database.SourceExternal {
 				info.reserved[idx] = true
 			} else {
 				info.consumedIDs[idx] = bid
@@ -615,8 +746,22 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 
+			order := make([]int, 0, maxUnits)
+			preferred, hasPreferred := req.PreferredSlots[resource]
+			if hasPreferred && preferred >= 0 && preferred < maxUnits {
+				order = append(order, preferred)
+			}
+			for unitIdx := 0; unitIdx < maxUnits; unitIdx++ {
+				if !hasPreferred || unitIdx != preferred {
+					order = append(order, unitIdx)
+				}
+			}
+
 			booked := 0
-			for unitIdx := 0; unitIdx < maxUnits && booked < count; unitIdx++ {
+			for _, unitIdx := range order {
+				if booked >= count {
+					break
+				}
 				if info.reserved[unitIdx] {
 					continue
 				}
@@ -664,7 +809,8 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if len(created) == 0 && len(errors) > 0 {
+	// An edit is all or nothing; a new booking keeps the units it got.
+	if len(errors) > 0 && len(created) == 0 || req.ReplaceID != "" && (len(errors) > 0 || len(created) == 0) {
 		// Rollback is handled by defer
 		JsonResponseStatus(w, http.StatusConflict, map[string]any{"error": "no_slots_available", "details": errors})
 		return
@@ -676,7 +822,7 @@ func BulkBookingHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("AUDIT: bulk booking created", "user", user.Username, "created_count", len(created), "error_count", len(errors), "start_date", req.StartDate, "end_date", req.EndDate, "bookingType", bookingType, "remote_addr", r.RemoteAddr)
+	slog.Info("AUDIT: bulk booking created", "user", user.Username, "created_count", len(created), "error_count", len(errors), "replaced", req.ReplaceID, "start_date", req.StartDate, "end_date", req.EndDate, "bookingType", bookingType, "remote_addr", r.RemoteAddr)
 
 	JsonResponseStatus(w, http.StatusCreated, map[string]any{
 		"bookings": created,

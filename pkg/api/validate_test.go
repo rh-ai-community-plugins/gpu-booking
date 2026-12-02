@@ -12,6 +12,8 @@ func TestIsValidBookingID(t *testing.T) {
 		"booking-123456",
 		"kueue-my-ns-gpu-s0-2025-04-24",
 		"kueue-team-alpha-mig-3g-s1-2025-12-31",
+		"kueue_ns_nvidia-l40s~nvidia.com~gpu_s0_2025-04-24",
+		"external_ns_a100~nvidia.com~mig-1g.10gb_s0_2025-04-24",
 	}
 	for _, id := range valid {
 		if !IsValidBookingID(id) {

@@ -1,6 +1,11 @@
 export interface GPUResource {
   name: string;
+  /** Bookable key: "<model>/<resource>", e.g. nvidia-l40s/nvidia.com/gpu (static configs may set their own). */
   type: string;
+  /** Kubernetes extended resource, e.g. nvidia.com/gpu (absent from old backends). */
+  resource?: string;
+  /** Kueue ResourceFlavor backing this resource. */
+  flavor?: string;
   count: number;
   share: number;
   gpuEquivalent: number;
@@ -27,6 +32,39 @@ export function isSystemBooking(b: Booking): boolean {
   return b.bookingType === 'system';
 }
 
+/** Source of the rows the backend writes for GPUs held by pods Kueue does not manage. */
+export const EXTERNAL_SOURCE = 'external';
+
+export const EXTERNAL_TITLE =
+  'A pod not managed by Kueue holds this GPU. It cannot be booked until the pod stops.';
+
+/** A unit that cannot be booked: reserved, or in use outside Kueue. Consumed units can be overridden. */
+export function blocksBooking(b: Pick<Booking, 'source'>): boolean {
+  return b.source === 'reserved' || b.source === EXTERNAL_SOURCE;
+}
+
+/**
+ * Units of a resource bookable on every one of the dates: its count minus the units blocked
+ * (reserved or in use outside Kueue) on the busiest date. excludeId leaves out the booking
+ * being edited.
+ */
+export function maxAvailable(
+  bookings: Booking[],
+  resource: Pick<GPUResource, 'type' | 'count'> | undefined,
+  dates: string[],
+  excludeId?: string,
+): number {
+  if (!resource) return 0;
+  let min = resource.count;
+  for (const date of dates) {
+    const blocked = bookings.filter(
+      (b) => b.resource === resource.type && b.date === date && b.slotType === 'full' && b.id !== excludeId && blocksBooking(b),
+    ).length;
+    min = Math.min(min, resource.count - blocked);
+  }
+  return Math.max(0, min);
+}
+
 export const FALLBACK_GPU_RESOURCES: GPUResource[] = [
   { name: 'Full GPU', type: 'nvidia.com/gpu', count: 8, share: 1.0, gpuEquivalent: 1.0 },
 ];
@@ -37,23 +75,37 @@ export function buildGpuEquivalentMap(resources: GPUResource[]): Record<string, 
   return m;
 }
 
+/** Page subtitle detail: the GPU models (from the full-GPU resource names) and MIG partitioning. */
+export function gpuModelSummary(resources: GPUResource[]): string {
+  const models = resources
+    .filter((r) => r.name.endsWith(' Full GPU'))
+    .map((r) => r.name.replace(/ Full GPU$/, ''));
+  const hasMig = resources.some((r) => (r.resource ?? r.type).includes('/mig-'));
+  const parts = [];
+  if (models.length > 0) parts.push(models.join(', '));
+  if (hasMig) parts.push(models.length > 0 ? 'with MIG partitioning' : 'MIG partitions');
+  return parts.join(' ');
+}
+
 export function totalGpuEquivalents(resources: GPUResource[]): number {
   return resources.reduce((sum, r) => sum + r.count * r.gpuEquivalent, 0);
 }
 
 export const SLOT_TYPE = 'full';
 
+// Data colours for the resource dots: mid-tones kept at 3:1 or more (WCAG non-text) against
+// both the light (#fff/#f2f2f2) and dark (#292929/#151515) PatternFly page backgrounds.
 const KNOWN_RESOURCE_COLORS: Record<string, string> = {
-  'nvidia.com/gpu': '#0066CC',
-  'nvidia.com/mig-3g.71gb': '#5E40BE',
+  'nvidia.com/gpu': '#2F7FD6',
+  'nvidia.com/mig-3g.71gb': '#8A6FE0',
   'nvidia.com/mig-2g.35gb': '#009596',
-  'nvidia.com/mig-1g.18gb': '#F0AB00',
+  'nvidia.com/mig-1g.18gb': '#B07F00',
 };
 
 const COLOR_PALETTE = [
-  '#0066CC', '#5E40BE', '#009596', '#F0AB00',
-  '#C9190B', '#3E8635', '#8F4700', '#002F5D',
-  '#470000', '#2A265F',
+  '#2F7FD6', '#8A6FE0', '#009596', '#B07F00',
+  '#D4503F', '#4A9A3A', '#B0703A', '#2E8FB0',
+  '#C0509A', '#7A8A99',
 ];
 
 const dynamicColorCache: Record<string, string> = {};
@@ -70,9 +122,12 @@ export function getResourceColor(resourceType: string): string {
 
 export const RESOURCE_COLORS = KNOWN_RESOURCE_COLORS;
 
-export const FREE_COLOR = '#6A6E73';
-export const CONSUMED_COLOR = '#4CB140';
-export const RESERVED_COLOR = '#EE0000';
+// Booking-state fills. The CSS variables are defined in components/styles.css from PatternFly
+// tokens that differ per theme; --gpu-on-<state> is the readable text colour to draw on a fill.
+export const FREE_COLOR = 'var(--gpu-free)';
+export const CONSUMED_COLOR = 'var(--gpu-consumed)';
+export const RESERVED_COLOR = 'var(--gpu-reserved)';
+export const EXTERNAL_COLOR = 'var(--gpu-external)';
 
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -131,6 +186,11 @@ export function isPastDate(dateStr: string): boolean {
   const [y, m, d] = dateStr.split('-').map(Number);
   const date = new Date(y, m - 1, d);
   return date < today;
+}
+
+/** A reserved booking of the user, or created by them for a project, that is not over (past dates are read-only). */
+export function isCancellable(b: Pick<Booking, 'user' | 'email' | 'source' | 'date'>, currentUser: string): boolean {
+  return (b.user === currentUser || b.email === currentUser) && b.source === 'reserved' && !isPastDate(b.date);
 }
 
 export function getUtcOffsetHours(dateStr: string): number {

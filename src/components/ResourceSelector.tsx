@@ -39,8 +39,8 @@ const ResourceSelector: React.FC<ResourceSelectorProps> = ({
               style={{
                 cursor: 'pointer',
                 borderColor: isSelected ? 'var(--pf-t--global--color--brand--default)' : undefined,
-                boxShadow: isSelected ? '0 0 0 2px rgba(0, 102, 204, 0.3)' : undefined,
-                background: isSelected ? 'var(--pf-t--global--background--color--brand--default)' : undefined,
+                boxShadow: isSelected ? '0 0 0 2px color-mix(in srgb, var(--pf-t--global--color--brand--default) 30%, transparent)' : undefined,
+                background: isSelected ? 'var(--pf-t--global--color--brand--subtle--default)' : undefined,
               }}
               onClick={(e) => handleClick(r.type, e as unknown as React.MouseEvent)}
             >
@@ -49,7 +49,7 @@ const ResourceSelector: React.FC<ResourceSelectorProps> = ({
                   <MicrochipIcon />
                   <span style={{ fontWeight: 600, fontSize: '14px' }}>{r.name}</span>
                 </div>
-                <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--regular)', opacity: 0.7 }}>
+                <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                   {r.count} units available per slot
                 </div>
               </CardBody>

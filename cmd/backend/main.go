@@ -7,11 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
-	"github.com/eformat/gpu-booking-plugin/pkg/api"
-	"github.com/eformat/gpu-booking-plugin/pkg/database"
-	"github.com/eformat/gpu-booking-plugin/pkg/kube"
 	"github.com/gorilla/mux"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/api"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/kube"
 )
 
 func main() {
@@ -24,11 +25,7 @@ func main() {
 	// Database path
 	dbPath := os.Getenv("DB_PATH")
 	if dbPath == "" {
-		dataDir := os.Getenv("SKILLS_DATA_DIR")
-		if dataDir == "" {
-			dataDir = "/app/data"
-		}
-		dbPath = filepath.Join(dataDir, "bookings.db")
+		dbPath = "/app/data/bookings.db"
 	}
 
 	// Booking window
@@ -55,6 +52,15 @@ func main() {
 	}
 
 	// GPU discovery config
+	if v := os.Getenv("USER_NAMESPACE_TEMPLATE"); v != "" {
+		if !strings.Contains(v, "{username}") || !api.IsValidK8sName(strings.ReplaceAll(v, "{username}", "a")) {
+			slog.Error("USER_NAMESPACE_TEMPLATE must contain {username} and otherwise only lowercase letters, digits and dashes", "value", v)
+			os.Exit(1)
+		}
+		kube.UserNamespaceTemplate = v
+	}
+	kube.NamespaceProvisioning = os.Getenv("NAMESPACE_PROVISIONING") != "false"
+	kube.ManageBaseline = os.Getenv("KUEUE_MANAGE_BASELINE") != "false"
 	kube.DiscoveryEnabled = os.Getenv("GPU_DISCOVERY_ENABLED") == "true"
 	kube.DiscoveryInterval = 600
 	if v := os.Getenv("GPU_DISCOVERY_INTERVAL"); v != "" {
@@ -119,6 +125,7 @@ func main() {
 	apiRouter.HandleFunc("/bookings", api.DeleteBooking).Methods("DELETE")
 	apiRouter.HandleFunc("/bookings/bulk", api.BulkBookingHandler).Methods("POST")
 	apiRouter.HandleFunc("/bookings/bulk/cancel", api.BulkCancelHandler).Methods("DELETE")
+	apiRouter.HandleFunc("/namespaces", api.NamespacesHandler).Methods("GET")
 
 	// Workloads
 	apiRouter.HandleFunc("/workloads/preempted", api.PreemptedWorkloadsHandler).Methods("GET")
@@ -127,6 +134,7 @@ func main() {
 	apiRouter.HandleFunc("/admin", api.AdminListBookings).Methods("GET")
 	apiRouter.HandleFunc("/admin", api.AdminDeleteBooking).Methods("DELETE")
 	apiRouter.HandleFunc("/admin/reservations", api.AdminReservationToggleHandler).Methods("POST")
+	apiRouter.HandleFunc("/admin/privacy", api.AdminPrivacyHandler).Methods("POST")
 	apiRouter.HandleFunc("/admin/discover", api.AdminDiscoverGPUHandler).Methods("POST")
 	apiRouter.HandleFunc("/admin/database/export", api.AdminExportDatabase).Methods("GET")
 	apiRouter.HandleFunc("/admin/database/import", api.AdminImportDatabase).Methods("POST")

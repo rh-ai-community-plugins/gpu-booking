@@ -1,7 +1,12 @@
 package kube
 
 import (
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
 )
 
 func TestBuildResourceSpecs_FullGPUOnly(t *testing.T) {
@@ -51,12 +56,12 @@ func TestBuildResourceSpecs_WithMIG(t *testing.T) {
 			GPUCount:     8,
 			MIGStrategy:  "mixed",
 			Allocatable: map[string]string{
-				"nvidia.com/gpu":          "8",
-				"nvidia.com/mig-3g.71gb":  "8",
-				"nvidia.com/mig-2g.35gb":  "8",
-				"nvidia.com/mig-1g.18gb":  "16",
-				"cpu":                     "128",
-				"memory":                  "512Gi",
+				"nvidia.com/gpu":         "8",
+				"nvidia.com/mig-3g.71gb": "8",
+				"nvidia.com/mig-2g.35gb": "8",
+				"nvidia.com/mig-1g.18gb": "16",
+				"cpu":                    "128",
+				"memory":                 "512Gi",
 			},
 		},
 	}
@@ -317,7 +322,7 @@ func TestMatchFlavorToNodes(t *testing.T) {
 		},
 	}
 
-	flavors := []discoveredFlavor{
+	flavors := []DiscoveredFlavor{
 		{
 			Name: "default-flavor",
 			NodeLabels: map[string]string{
@@ -342,7 +347,7 @@ func TestMatchFlavorToNodes_NoMatch(t *testing.T) {
 	nodes := []discoveredNode{
 		{GPUProduct: "NVIDIA-A100"},
 	}
-	flavors := []discoveredFlavor{
+	flavors := []DiscoveredFlavor{
 		{
 			Name:       "h200",
 			NodeLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-H200"},
@@ -359,5 +364,299 @@ func TestMatchFlavorToNodes_EmptyFlavors(t *testing.T) {
 	name := matchFlavorToNodes(nil, nodes)
 	if name != "" {
 		t.Errorf("expected empty, got %q", name)
+	}
+}
+
+// mixedClusterNodes is a cluster with three GPU models, all advertising
+// nvidia.com/gpu: 3 L40S nodes (1+1+4 GPUs), 6 L4 nodes and 3 T4 nodes.
+func mixedClusterNodes() []discoveredNode {
+	node := func(name, product string, memMiB, gpus, cpu, memGi int, extra map[string]string) discoveredNode {
+		labels := map[string]string{"nvidia.com/gpu.present": "true", "nvidia.com/gpu.product": product, "nvidia.com/gpu.count": strconv.Itoa(gpus)}
+		for k, v := range extra {
+			labels[k] = v
+		}
+		return discoveredNode{
+			Name: name, GPUProduct: product, GPUMemoryMiB: memMiB, GPUCount: gpus, Labels: labels,
+			Allocatable: map[string]string{"nvidia.com/gpu": strconv.Itoa(gpus)},
+			Taints:      []nodeTaint{{Key: "nvidia.com/gpu", Value: strings.ToLower(product), Effect: "NoSchedule"}},
+			AllocCPU:    cpu, AllocMemoryGi: memGi,
+		}
+	}
+	pool := map[string]string{"pool": "big"}
+	nodes := []discoveredNode{
+		node("l40s-1", "NVIDIA-L40S", 46068, 1, 16, 64, pool),
+		node("l40s-2", "NVIDIA-L40S", 46068, 1, 16, 64, pool),
+		node("l40s-3", "NVIDIA-L40S", 46068, 4, 64, 256, pool),
+	}
+	for i := 1; i <= 6; i++ {
+		nodes = append(nodes, node(fmt.Sprintf("l4-%d", i), "NVIDIA-L4", 23034, 1, 8, 32, nil))
+	}
+	for i := 1; i <= 3; i++ {
+		nodes = append(nodes, node(fmt.Sprintf("t4-%d", i), "Tesla-T4", 15360, 1, 4, 16, nil))
+	}
+	return nodes
+}
+
+func TestDiscoverFrom_MixedModels(t *testing.T) {
+	generic := DiscoveredFlavor{Name: "gpu", NodeLabels: map[string]string{"nvidia.com/gpu.present": "true"}}
+	got := discoverFrom(mixedClusterNodes(), []DiscoveredFlavor{generic})
+
+	want := []struct {
+		name, typ, flavor string
+		count, cpu, mem   int
+	}{
+		{"NVIDIA L4 Full GPU", "nvidia-l4/nvidia.com/gpu", "nvidia-l4", 6, 48, 192},
+		{"NVIDIA L40S Full GPU", "nvidia-l40s/nvidia.com/gpu", "nvidia-l40s", 6, 96, 384},
+		{"Tesla T4 Full GPU", "tesla-t4/nvidia.com/gpu", "tesla-t4", 3, 12, 48},
+	}
+	if len(got.Resources) != len(want) || len(got.Flavors) != len(want) {
+		t.Fatalf("resources = %+v\nflavors = %+v", got.Resources, got.Flavors)
+	}
+	for i, w := range want {
+		s, f := got.Resources[i], got.Flavors[i]
+		if s.Name != w.name || s.Type != w.typ || s.Resource != "nvidia.com/gpu" || s.Flavor != w.flavor || s.Count != w.count {
+			t.Errorf("spec %d = %+v, want %s %s count %d on %s", i, s, w.name, w.typ, w.count, w.flavor)
+		}
+		if s.Share != 1.0/float64(w.count) {
+			t.Errorf("spec %d share = %v, want 1/%d (share within its flavor)", i, s.Share, w.count)
+		}
+		if f.Name != w.flavor || f.Exists || f.CPU != w.cpu || f.Memory != w.mem {
+			t.Errorf("flavor %d = %+v, want %s (to create) cpu %d mem %d", i, f, w.flavor, w.cpu, w.mem)
+		}
+		if f.NodeLabels["nvidia.com/gpu.product"] != f.Product || len(f.NodeLabels) != 1 {
+			t.Errorf("flavor %s nodeLabels = %v, want only the product", f.Name, f.NodeLabels)
+		}
+		if len(f.Tolerations) != 1 || f.Tolerations[0]["value"] != strings.ToLower(f.Product) {
+			t.Errorf("flavor %s tolerations = %v, want its own nodes' taint only", f.Name, f.Tolerations)
+		}
+	}
+	if got.FlavorName != "" || got.TotalCPU != 156 || got.TotalMemory != 624 {
+		t.Errorf("flavorName=%q totalCPU=%d totalMemory=%d", got.FlavorName, got.TotalCPU, got.TotalMemory)
+	}
+}
+
+func flavorNamesOf(r *DiscoveryResult) string {
+	var names []string
+	for _, f := range r.Flavors {
+		names = append(names, f.Name)
+	}
+	return strings.Join(names, ",")
+}
+
+func typesOf(r *DiscoveryResult) string {
+	var types []string
+	for _, s := range r.Resources {
+		types = append(types, fmt.Sprintf("%s:%d", s.Type, s.Count))
+	}
+	return strings.Join(types, ",")
+}
+
+func TestDiscoverFrom_MixedModelsUsesPerModelFlavor(t *testing.T) {
+	flavors := []DiscoveredFlavor{
+		{Name: "default-flavor"},
+		{Name: "any-gpu"}, // no nodeLabels: selects every model
+		{Name: "big-pool", NodeLabels: map[string]string{"pool": "big"}},
+		{Name: "l40s", NodeLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-L40S"}},
+		{Name: "l4-and-t4", NodeLabels: map[string]string{"nvidia.com/gpu.count": "1"}}, // also selects 2 L40S nodes
+	}
+	got := discoverFrom(mixedClusterNodes(), flavors)
+	if names := flavorNamesOf(got); names != "nvidia-l4,l40s,tesla-t4" {
+		t.Errorf("flavors = %v, want nvidia-l4,l40s,tesla-t4 (exact product match preferred, generic and overlapping flavors skipped)", names)
+	}
+	if !got.Flavors[1].Exists || got.Flavors[0].Exists {
+		t.Errorf("exists = %v/%v, want the existing l40s flavor only", got.Flavors[0].Exists, got.Flavors[1].Exists)
+	}
+	// The key follows the model, not its flavor.
+	if got.Resources[1].Type != "nvidia-l40s/nvidia.com/gpu" || got.Resources[1].Flavor != "l40s" {
+		t.Errorf("L40S spec = %+v", got.Resources[1])
+	}
+
+	// Without the product flavor, a flavor on another label selecting
+	// exactly the model's nodes qualifies.
+	got = discoverFrom(mixedClusterNodes(), flavors[:3])
+	if got.Flavors[1].Name != "big-pool" {
+		t.Errorf("L40S flavor = %q, want big-pool", got.Flavors[1].Name)
+	}
+}
+
+func TestDiscoverFrom_SingleModelKeepsFlavor(t *testing.T) {
+	var nodes []discoveredNode
+	for _, n := range mixedClusterNodes() {
+		if n.GPUProduct == "NVIDIA-L40S" {
+			n.Allocatable["nvidia.com/mig-1g.12gb"] = "2"
+			nodes = append(nodes, n)
+		}
+	}
+	generic := DiscoveredFlavor{Name: "gpu-pool", NodeLabels: map[string]string{"nvidia.com/gpu.present": "true"}}
+	got := discoverFrom(nodes, []DiscoveredFlavor{generic})
+	if got.FlavorName != "gpu-pool" || len(got.Flavors) != 1 || !got.Flavors[0].Exists {
+		t.Fatalf("flavorName = %q, flavors = %+v, want the existing generic flavor", got.FlavorName, got.Flavors)
+	}
+	if typesOf(got) != "nvidia-l40s/nvidia.com/gpu:6,nvidia-l40s/nvidia.com/mig-1g.12gb:6" || got.Resources[1].Name != "MIG 1g.12gb" {
+		t.Errorf("resources = %+v, want model keys and unprefixed MIG names", got.Resources)
+	}
+
+	// A new node not yet labeled by GPU feature discovery joins the model:
+	// nothing changes.
+	joining := discoveredNode{Name: "new", Labels: map[string]string{"nvidia.com/gpu.present": "true"}, Allocatable: map[string]string{}}
+	again := discoverFrom(append(nodes, joining), []DiscoveredFlavor{generic})
+	if again.FlavorName != "gpu-pool" || typesOf(again) != typesOf(got) {
+		t.Errorf("with a joining node: flavor %q, resources %s", again.FlavorName, typesOf(again))
+	}
+
+	// No matching flavor: the configured default, created on every GPU node.
+	got = discoverFrom(nodes, nil)
+	if f := got.Flavors[0]; f.Name != database.FlavorName() || f.Exists || f.NodeLabels["nvidia.com/gpu.present"] != "true" {
+		t.Errorf("flavor = %+v, want %s on nvidia.com/gpu.present", f, database.FlavorName())
+	}
+}
+
+func TestDiscoverFrom_NodesWithoutProduct(t *testing.T) {
+	node := func(name, product, gpus string) discoveredNode {
+		return discoveredNode{Name: name, GPUProduct: product, Labels: map[string]string{"nvidia.com/gpu.present": "true"},
+			Allocatable: map[string]string{"nvidia.com/gpu": gpus}}
+	}
+	// No node labeled: one "GPU" model, as before.
+	got := discoverFrom([]discoveredNode{node("a", "", "2"), node("b", "", "2")}, nil)
+	if typesOf(got) != "gpu/nvidia.com/gpu:4" || got.Resources[0].Name != "GPU Full GPU" || got.FlavorName != database.FlavorName() {
+		t.Errorf("unlabeled cluster: %s %+v", typesOf(got), got.Resources)
+	}
+	// One labeled model: unlabeled nodes join it.
+	got = discoverFrom([]discoveredNode{node("a", "NVIDIA-L40S", "4"), node("b", "", "2")}, nil)
+	if typesOf(got) != "nvidia-l40s/nvidia.com/gpu:6" || got.FlavorName == "" {
+		t.Errorf("one model: %s flavorName=%q", typesOf(got), got.FlavorName)
+	}
+	// Several models: unlabeled nodes are left out, no "gpu" flavor.
+	got = discoverFrom([]discoveredNode{node("a", "NVIDIA-L40S", "4"), node("b", "Tesla-T4", "1"), node("c", "", "2")}, nil)
+	if typesOf(got) != "nvidia-l40s/nvidia.com/gpu:4,tesla-t4/nvidia.com/gpu:1" || flavorNamesOf(got) != "nvidia-l40s,tesla-t4" {
+		t.Errorf("mixed: %s flavors %s", typesOf(got), flavorNamesOf(got))
+	}
+}
+
+// sharesOf lists "type:share" for the specs, shares rounded to 3 decimals.
+func sharesOf(r *DiscoveryResult) string {
+	var out []string
+	for _, s := range r.Resources {
+		out = append(out, fmt.Sprintf("%s:%.3f", s.Type, s.Share))
+	}
+	return strings.Join(out, ",")
+}
+
+// Transient gaps (GPU feature discovery or device plugin restarting) keep the
+// keys, with Count 0, and the shares of the last full discovery.
+func TestDiscoverWith_TransientGapsKeepKeys(t *testing.T) {
+	node := func(name, product string, alloc map[string]string) discoveredNode {
+		return discoveredNode{Name: name, GPUProduct: product, Labels: map[string]string{"nvidia.com/gpu.present": "true"}, Allocatable: alloc}
+	}
+	gpus := func(n string) map[string]string { return map[string]string{"nvidia.com/gpu": n} }
+	pool := []DiscoveredFlavor{{Name: "gpu-pool", NodeLabels: map[string]string{"nvidia.com/gpu.present": "true"}}}
+
+	t.Run("single model, every node unlabeled", func(t *testing.T) {
+		mem := &discoveryMemory{}
+		before := discoverWith([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4"))}, pool, mem)
+		during := discoverWith([]discoveredNode{node("a", "", gpus("4"))}, pool, mem)
+		if typesOf(during) != typesOf(before) || during.FlavorName != "gpu-pool" || during.Provisional {
+			t.Errorf("during: %s flavor %q provisional %v, want %s", typesOf(during), during.FlavorName, during.Provisional, typesOf(before))
+		}
+		// No node with a product label at all (no GPU feature discovery):
+		// final, keyed gpu/<resource>.
+		if fresh := discoverFrom([]discoveredNode{node("a", "", gpus("4"))}, pool); fresh.Provisional || typesOf(fresh) != "gpu/nvidia.com/gpu:4" {
+			t.Errorf("unlabeled cluster: provisional=%v %s", fresh.Provisional, typesOf(fresh))
+		}
+		// Restart with one node not labeled yet among labeled ones:
+		// provisional (no key migration), unknown node folded for now.
+		mixed := discoverFrom([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4")), node("bad", "", map[string]string{})}, pool)
+		if !mixed.Provisional || typesOf(mixed) != "nvidia-l40s/nvidia.com/gpu:4" {
+			t.Errorf("one unlabeled node: provisional=%v %s", mixed.Provisional, typesOf(mixed))
+		}
+	})
+
+	t.Run("T4 node loses its label and its GPU", func(t *testing.T) {
+		mem := &discoveryMemory{}
+		before := discoverWith([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4")), node("b", "Tesla-T4", gpus("1"))}, nil, mem)
+		during := discoverWith([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4")), node("b", "", gpus("0"))}, nil, mem)
+		if typesOf(during) != "nvidia-l40s/nvidia.com/gpu:4,tesla-t4/nvidia.com/gpu:0" || flavorNamesOf(during) != flavorNamesOf(before) {
+			t.Errorf("during: %s flavors %s", typesOf(during), flavorNamesOf(during))
+		}
+		if sharesOf(during) != sharesOf(before) {
+			t.Errorf("shares %s, want %s", sharesOf(during), sharesOf(before))
+		}
+		// The T4 node is gone for good: so is its model.
+		gone := discoverWith([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4"))}, nil, mem)
+		back := discoverWith([]discoveredNode{node("a", "NVIDIA-L40S", gpus("4")), node("b", "Tesla-T4", gpus("0"))}, nil, mem)
+		if typesOf(gone) != "nvidia-l40s/nvidia.com/gpu:4" || typesOf(back) != "nvidia-l40s/nvidia.com/gpu:4" {
+			t.Errorf("after removal: %s, then %s (forgotten model, no GPU yet)", typesOf(gone), typesOf(back))
+		}
+	})
+
+	t.Run("MIG-only model at zero", func(t *testing.T) {
+		mem := &discoveryMemory{}
+		mig := func(n string) map[string]string {
+			return map[string]string{"nvidia.com/mig-1g.5gb": n, "nvidia.com/mig-3g.20gb": n}
+		}
+		l40s := node("a", "NVIDIA-L40S", gpus("4"))
+		a100 := node("m", "NVIDIA-A100", mig("2"))
+		a100.GPUMemoryMiB = 40960
+		before := discoverWith([]discoveredNode{l40s, a100}, nil, mem)
+		a100.Allocatable = mig("0")
+		during := discoverWith([]discoveredNode{l40s, a100}, nil, mem)
+		want := "nvidia-a100/nvidia.com/mig-3g.20gb:0,nvidia-a100/nvidia.com/mig-1g.5gb:0,nvidia-l40s/nvidia.com/gpu:4"
+		if typesOf(during) != want || sharesOf(during) != sharesOf(before) {
+			t.Errorf("during: %s / %s\nwant %s / %s", typesOf(during), sharesOf(during), want, sharesOf(before))
+		}
+	})
+}
+
+// A model that changes its layout (MIG reconfiguration) gets the new layout
+// only: no ghost types from earlier layouts, shares of the current one.
+func TestDiscoverWith_LayoutChangeNoGhosts(t *testing.T) {
+	a100 := func(alloc map[string]string) []discoveredNode {
+		return []discoveredNode{{Name: "a", GPUProduct: "NVIDIA-A100", GPUMemoryMiB: 40960, Allocatable: alloc,
+			Labels: map[string]string{"nvidia.com/gpu.present": "true"}}}
+	}
+	mem := &discoveryMemory{}
+	got := discoverWith(a100(map[string]string{"nvidia.com/mig-1g.5gb": "7"}), nil, mem)
+	if typesOf(got) != "nvidia-a100/nvidia.com/mig-1g.5gb:7" {
+		t.Fatalf("MIG layout: %s", typesOf(got))
+	}
+	for i := 0; i < 3; i++ {
+		got = discoverWith(a100(map[string]string{"nvidia.com/gpu": "1"}), nil, mem)
+	}
+	if typesOf(got) != "nvidia-a100/nvidia.com/gpu:1" || sharesOf(got) != "nvidia-a100/nvidia.com/gpu:1.000" {
+		t.Errorf("full GPU layout: %s / %s", typesOf(got), sharesOf(got))
+	}
+	got = discoverWith(a100(map[string]string{"nvidia.com/mig-2g.10gb": "3"}), nil, mem)
+	if typesOf(got) != "nvidia-a100/nvidia.com/mig-2g.10gb:3" || sharesOf(got) != "nvidia-a100/nvidia.com/mig-2g.10gb:0.333" {
+		t.Errorf("second MIG layout: %s / %s", typesOf(got), sharesOf(got))
+	}
+	// Driver restart: nothing advertised, the last layout stays at 0.
+	got = discoverWith(a100(map[string]string{}), nil, mem)
+	if typesOf(got) != "nvidia-a100/nvidia.com/mig-2g.10gb:0" || sharesOf(got) != "nvidia-a100/nvidia.com/mig-2g.10gb:0.333" {
+		t.Errorf("during restart: %s / %s", typesOf(got), sharesOf(got))
+	}
+}
+
+func TestDiscoverFrom_NameCollisions(t *testing.T) {
+	node := func(name, product string) discoveredNode {
+		return discoveredNode{Name: name, GPUProduct: product, Labels: map[string]string{"nvidia.com/gpu.present": "true"},
+			Allocatable: map[string]string{"nvidia.com/gpu": "1"}}
+	}
+	// Two products that sanitize to the same name.
+	got := discoverFrom([]discoveredNode{node("a", "NVIDIA-L40S"), node("b", "NVIDIA_L40S")}, nil)
+	if typesOf(got) != "nvidia-l40s/nvidia.com/gpu:1,nvidia-l40s-2/nvidia.com/gpu:1" || flavorNamesOf(got) != "nvidia-l40s,nvidia-l40s-2" {
+		t.Errorf("sanitized collision: %s flavors %s", typesOf(got), flavorNamesOf(got))
+	}
+	// The generated name is an existing flavor that selects every GPU node,
+	// or the flavor matched by another model.
+	flavors := []DiscoveredFlavor{
+		{Name: "tesla-t4", NodeLabels: map[string]string{"nvidia.com/gpu.present": "true"}},
+		{Name: "nvidia-l4", NodeLabels: map[string]string{"nvidia.com/gpu.product": "NVIDIA-L40S"}},
+	}
+	got = discoverFrom([]discoveredNode{node("a", "NVIDIA-L40S"), node("b", "Tesla-T4"), node("c", "NVIDIA-L4")}, flavors)
+	if flavorNamesOf(got) != "nvidia-l4-2,nvidia-l4,tesla-t4-2" {
+		t.Errorf("flavors = %s, want nvidia-l4-2,nvidia-l4,tesla-t4-2", flavorNamesOf(got))
+	}
+	if typesOf(got) != "nvidia-l4/nvidia.com/gpu:1,nvidia-l40s/nvidia.com/gpu:1,tesla-t4/nvidia.com/gpu:1" {
+		t.Errorf("keys = %s, want one per model", typesOf(got))
 	}
 }

@@ -45,6 +45,8 @@ export const bookingsNavExtension = {
 
 export const adminNavExtension = {
   type: 'app.navigation/href' as const,
+  // Flag set by the dashboard for OpenShift AI admins (cluster admins included)
+  flags: { required: ['ADMIN_USER'] },
   properties: {
     id: 'gpu-booking-admin',
     title: 'Admin',

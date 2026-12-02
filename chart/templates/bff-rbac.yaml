@@ -9,7 +9,8 @@
 #   - Kueue management (ClusterQueues, LocalQueues, Workloads, Cohorts,
 #     ResourceFlavors) for GPU quota reservations
 #   - OpenDataHub HardwareProfile management for reserved profiles
-#   - Node listing (GPU discovery) and Namespace lookup
+#   - Node listing (GPU discovery); Namespace lookup and labeling (provisioning)
+#   - Pod listing (GPUs in use outside Kueue)
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -42,18 +43,24 @@ rules:
     verbs: ["get", "create", "patch"]
   - apiGroups: ["kueue.x-k8s.io"]
     resources: ["resourceflavors"]
-    verbs: ["list"]
+    verbs: ["get", "list", "create"]
   # OpenDataHub: manage reserved HardwareProfiles
   - apiGroups: ["infrastructure.opendatahub.io"]
     resources: ["hardwareprofiles"]
     verbs: ["get", "list", "create", "patch", "delete"]
-  # GPU discovery + namespace verification
+  # GPU discovery + namespace verification. patch: add the Kueue/dashboard
+  # labels to namespaces it books into (restricted by the namespace guard).
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["list"]
   - apiGroups: [""]
     resources: ["namespaces"]
-    verbs: ["get"]
+    verbs: ["get", "patch"]
+  # Kueue sync: GPUs requested by pods on the GPU nodes, to show those held
+  # outside Kueue as not bookable
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

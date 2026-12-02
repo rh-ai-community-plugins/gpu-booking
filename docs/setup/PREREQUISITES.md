@@ -1,76 +1,56 @@
 # Cluster Prerequisites
 
-The GPU Booking plugin manages GPU quota through **Kueue** and discovers GPU resources from the
-cluster. Before installing the plugin, the cluster needs a small set of building blocks in place.
-This page is the full reference; for a quick summary see the
-[deployment guide](../deployment/OPENSHIFT_DEPLOY.md#prerequisites).
+What the cluster needs before you [install the plugin](../deployment/OPENSHIFT_DEPLOY.md). Run
+the checks first and only install what is missing.
 
-## Install order
+## Check what you already have
 
-The components build on each other, so install them in this order (a GitOps deployment can
-express this with ArgoCD sync-waves):
+| # | Component | Check | If it fails |
+|---|---|---|---|
+| 1 | OpenShift AI (or ODH) with the dashboard | `oc get deployment rhods-dashboard -n redhat-ods-applications` | [Install OpenShift AI](#1-openshift-ai) |
+| 2 | Kueue managed outside RHOAI | `oc get datasciencecluster -o jsonpath='{.items[0].spec.components.kueue.managementState}'` prints `Unmanaged` | [Set Kueue to Unmanaged](#1-openshift-ai) |
+| 3 | Kueue operator and instance | `oc get kueue cluster` and `oc get crd cohorts.kueue.x-k8s.io` | [Install Kueue](#2-kueue-operator) |
+| 4 | Node Feature Discovery | `oc get nodefeaturediscovery -n openshift-nfd` | [Install NFD](#3-node-feature-discovery) |
+| 5 | GPU nodes advertising GPUs | `oc get nodes -l nvidia.com/gpu.present=true -o json \| jq '.items[].status.allocatable \| with_entries(select(.key \| startswith("nvidia.com/")))'` | [Install the GPU operator](#4-gpu-operator) |
 
-| Order | Component | Why it is needed |
-|---|---|---|
-| 1 | Red Hat OpenShift AI (or ODH) | Provides the dashboard that hosts the plugin and the `HardwareProfile` API |
-| 2 | Kueue operator | Provides the job queueing and quota model the plugin reserves with |
-| 3 | Node Feature Discovery | Labels nodes with hardware capabilities (GPU detection) |
-| 4 | GPU capacity | NVIDIA GPU Operator + MIG configuration (or a fake-GPU operator in labs) |
-| 5 | User namespaces + labels | Namespaces users book into and submit workloads from |
-| 6 | Kueue queues (optional) | A `default` ClusterQueue/LocalQueue for unreserved work |
-| 7 | **GPU Booking plugin** | Last — it consumes everything above |
+When all five pass, install the plugin, then
+[configure GPU queues and user namespaces](CONFIGURE.md).
+
+> **ODH instead of RHOAI?** Use `opendatahub` and `odh-dashboard` instead of
+> `redhat-ods-applications` and `rhods-dashboard`.
 
 ---
 
 ## 1. OpenShift AI
 
-Install the RHOAI operator and create the `DataScienceCluster` (DSC). The examples below are from
-a production deployment running RHOAI **3.5** on OpenShift 4.x:
+Install the RHOAI operator (`rhods-operator`, namespace `redhat-ods-operator`) and create a
+`DataScienceCluster`, following the
+[OpenShift AI documentation](https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed).
 
-- Operator: `rhods-operator`, channel `stable-3.5`, namespace `redhat-ods-operator`
-- `DSCInitialization` with `applicationsNamespace: redhat-ods-applications`
-- `DataScienceCluster` named `default-dsc`
+Then hand Kueue over to the standalone Kueue operator, so nothing reconciles away the queues the
+plugin creates:
 
-Two DSC settings matter for the plugin:
-
-**Kueue management state.** Set `kueue.managementState: Unmanaged` so the standalone Kueue
-operator (not the RHOAI operator) owns ClusterQueue/LocalQueue configuration. The plugin creates
-and deletes queues dynamically, which is simplest when nothing else reconciles them:
-
-```yaml
-apiVersion: datasciencecluster.opendatahub.io/v1
-kind: DataScienceCluster
-metadata:
-  name: default-dsc
-spec:
-  kueue:
-    defaultClusterQueueName: default
-    defaultLocalQueueName: default
-    managementState: Unmanaged
+```bash
+DSC=$(oc get datasciencecluster -o jsonpath='{.items[0].metadata.name}')
+oc patch datasciencecluster "$DSC" --type merge \
+  -p '{"spec":{"components":{"kueue":{"managementState":"Unmanaged"}}}}'
 ```
 
-> **Managed vs Unmanaged:** with `Managed`, the RHOAI operator reconciles Kueue configuration and
-> may fight the plugin's dynamic queues. With `Unmanaged`, the standalone Kueue operator owns the
-> Kueue CR and everything else (GitOps, the plugin) manages queue objects directly. Both the
-> production reference deployment and the GitOps automation example use `Unmanaged`.
-
-**Dashboard Kueue integration.** Leave the dashboard's Kueue UI enabled so users can see
-workloads and queues alongside the booking plugin:
-
-```yaml
-# odh-dashboard ConfigMap/CR — do NOT set disableKueue
-disableKueue: false
-```
-
-> **ODH vs RHOAI:** on the upstream Open Data Hub distribution substitute the `opendatahub`
-> namespace and `odh-dashboard` names throughout.
+Keep the dashboard's Kueue UI enabled (do not set `disableKueue: true` in the
+`OdhDashboardConfig`) so users see their workloads and queues.
 
 ## 2. Kueue operator
 
-Install the Kueue operator from the Red Hat operator catalog with OLM. The production reference
-pins channel `stable-v1.4`:
-
-```yaml
+```bash
+oc create namespace openshift-kueue-operator
+oc apply -f - <<'EOF'
+apiVersion: operators.coreos.com/v1
+kind: OperatorGroup
+metadata:
+  name: kueue-operator
+  namespace: openshift-kueue-operator
+spec: {}
+---
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -82,21 +62,20 @@ spec:
   name: kueue-operator
   source: redhat-operators
   sourceNamespace: openshift-marketplace
+EOF
 ```
 
-The namespace needs an `OperatorGroup` with `global: true` (cluster-scoped watches). Once the
-operator is running, create the `Kueue` instance to enable the workload framework integrations
-the booking model relies on:
+Once the operator pod runs (`oc get pods -n openshift-kueue-operator`), create the Kueue instance
+with the workload types your users submit:
 
-```yaml
+```bash
+oc apply -f - <<'EOF'
 apiVersion: kueue.openshift.io/v1
 kind: Kueue
 metadata:
   name: cluster
 spec:
   managementState: Managed
-  logLevel: Normal
-  operatorLogLevel: Normal
   config:
     integrations:
       frameworks:
@@ -106,45 +85,41 @@ spec:
         - RayJob
         - StatefulSet
         - TrainJob
+EOF
 ```
 
-For distributed workloads the production deployment also installs
-**leader-worker-set** (`stable-v1.0`) and **job-set** (`stable-v1.0`) operators, but they are
-not required by the plugin itself.
+Distributed training may also need the **leader-worker-set** and **job-set** operators; the plugin
+itself does not.
 
 ## 3. Node Feature Discovery
 
-NFD labels nodes with their hardware capabilities. Install the operator
-(namespace `openshift-nfd`, channel `stable`) and create the instance:
+Install the **Node Feature Discovery** operator from OperatorHub (namespace `openshift-nfd`,
+channel `stable`), then create the instance:
 
-```yaml
+```bash
+oc apply -f - <<'EOF'
 apiVersion: nfd.openshift.io/v1
 kind: NodeFeatureDiscovery
 metadata:
   name: nfd-instance
   namespace: openshift-nfd
 spec:
-  operand:
-    image: registry.redhat.io/openshift4/ose-node-feature-discovery:v4.19
   workerConfig:
     configData: |
       sources:
         pci:
-          deviceClassWhitelist:
-            - "0200"
-            - "03"
-            - "12"
+          deviceClassWhitelist: ["0200", "03", "12"]
+EOF
 ```
 
-This produces the `nvidia.com/gpu.present=true` label the GPU operator and the plugin's
-discovery rely on.
+NFD and the GPU operator label GPU nodes with `nvidia.com/gpu.present=true`, which is how the
+plugin finds them.
 
-## 4. GPU capacity
+## 4. GPU operator
 
-### Real GPUs (NVIDIA GPU Operator)
-
-Install the NVIDIA GPU operator from `certified-operators` (the production reference runs
-channel `v26.7`, namespace `nvidia-gpu-operator`) and a `ClusterPolicy` with MIG enabled:
+Install the **NVIDIA GPU Operator** from OperatorHub (`certified-operators`, namespace
+`nvidia-gpu-operator`) and create a `ClusterPolicy`. To offer MIG slices as bookable resources,
+enable the MIG manager with the `mixed` strategy:
 
 ```yaml
 apiVersion: nvidia.com/v1
@@ -156,12 +131,11 @@ spec:
     enabled: true
     config:
       name: default-mig-parted-config
-      default: all-disabled   # per-node label switches the MIG config
+      default: all-disabled        # switch MIG layouts per node with the nvidia.com/mig.config label
   mig:
     strategy: mixed
   driver:
     enabled: true
-    kernelModuleType: auto
   toolkit:
     enabled: true
   dcgmExporter:
@@ -170,106 +144,18 @@ spec:
     enabled: true
 ```
 
-GPU nodes are typically a dedicated machine set with a GPU taint and a role label:
+Every resource the nodes advertise (`nvidia.com/gpu`, `nvidia.com/mig-1g.18gb`, ...) becomes a
+bookable resource in the plugin. If you taint GPU nodes, remember the taint: the Kueue
+ResourceFlavor must tolerate it ([Configure, step 1](CONFIGURE.md#1-create-the-gpu-resourceflavor)).
 
-```yaml
-# MachineSet excerpt
-spec:
-  replicas: 2
-  template:
-    spec:
-      metadata:
-        labels:
-          node-role.kubernetes.io/gpu: ""
-      taints:
-        - key: nvidia.com/gpu
-          value: h200
-          effect: PreferNoSchedule
-```
-
-Two properties of the node matter downstream:
-
-- **Node labels** are how Kueue `ResourceFlavors` target the pool (e.g.
-  `node.kubernetes.io/instance-type: gx3d-160x1792x8h200`). Pick a label scheme and stay
-  consistent — see [Kueue & Quota Model](KUEUE_QUOTA_MODEL.md#resourceflavors).
-- **MIG slices** appear as allocatable resources (`nvidia.com/mig-1g.18gb`,
-  `nvidia.com/mig-2g.35gb`, `nvidia.com/mig-3g.71gb`, ...). The plugin discovers whatever the
-  nodes advertise and turns each type into a bookable resource.
-
-### Lab / development clusters (fake GPU operator)
-
-For demos without physical GPUs, the
-[fake-gpu-operator](https://github.com/run-ai/fake-gpu-operator) simulates the GPU stack: a
-device plugin registers `nvidia.com/gpu` and MIG resources with the kubelet, and a node-labeling
-job stamps every worker with the pool label the flavors use (e.g.
-`run.ai/simulated-gpu-node-pool=default`). Everything else in this guide — Kueue, queues,
-HardwareProfiles, the plugin — works identically against simulated GPUs.
-
-## 5. User namespaces and labels
-
-The plugin books quota **for namespaces**. Users get a `user-<username>` namespace (created by
-the plugin on first booking, or pre-provisioned by GitOps), and shared namespaces can hold
-admin-created *system bookings*. Label every managed namespace so the dashboard and Kueue treat
-it correctly:
-
-| Label | Value | Purpose |
-|---|---|---|
-| `opendatahub.io/dashboard` | `"true"` | Namespace appears in the RHOAI/ODH dashboard |
-| `kueue-managed` | `"true"` | Marks the namespace as Kueue-managed |
-| `kueue.openshift.io/managed` | `"true"` | Same, for tooling that uses the fully-qualified form |
-| `rhai-tmm.dev/owner` | `<owner name>` | Optional — shown as the booking owner in the UI |
-
-```bash
-oc label namespace user-alice \
-  opendatahub.io/dashboard=true \
-  kueue-managed=true \
-  kueue.openshift.io/managed=true
-```
-
-Namespaces also need a Kueue `LocalQueue` for **unreserved** work so users can submit jobs
-without a booking (see [Kueue & Quota Model](KUEUE_QUOTA_MODEL.md#localqueues)).
-
-## 6. Baseline queues (optional)
-
-If you want unreserved workloads to run alongside reservations, create a `default` ClusterQueue
-plus a shared `unreserved` Cohort before installing the plugin — or let the plugin create the
-cohort on its first reservation. Both models are described in
-[Kueue & Quota Model](KUEUE_QUOTA_MODEL.md#static-gitops-vs-dynamic-plugin-provisioning).
+**No physical GPUs?** For labs and demos, the
+[fake-gpu-operator](https://github.com/run-ai/fake-gpu-operator) simulates GPUs and MIG resources;
+the plugin works the same against it.
 
 ---
 
-## Verification checklist
-
-Once the components above are in place, verify each layer:
-
-```bash
-# 1. Kueue operator is running
-oc get pods -n openshift-kueue-operator
-
-# 2. ClusterQueues exist (a `default` queue at minimum)
-oc get clusterqueues
-
-# 3. User namespaces have their LocalQueues
-oc -n user-alice get localqueues
-
-# 4. ResourceFlavors are registered (created by GitOps or the plugin)
-oc get resourceflavors
-
-# 5. GPU nodes advertise GPU/MIG allocatable
-oc get nodes -o json | jq '.items[].status.allocatable | with_entries(select(.key | test("nvidia")))'
-
-# 6. HardwareProfiles exist for the dashboard
-oc get hardwareprofiles -n redhat-ods-applications
-```
-
-If all six checks pass, continue with
-[Deploying the Plugin on OpenShift](../deployment/OPENSHIFT_DEPLOY.md) and then configure access
-with [RBAC & Access Control](RBAC.md).
-
 ## Related pages
 
+- [Install the plugin](../deployment/OPENSHIFT_DEPLOY.md)
+- [Configure GPU queues and user namespaces](CONFIGURE.md)
 - [Kueue & Quota Model](KUEUE_QUOTA_MODEL.md) — how the plugin models GPU quota in Kueue
-- [RBAC & Access Control](RBAC.md) — what the plugin's ServiceAccount needs and how to grant
-  users/admins access
-- [Deploying the Plugin on OpenShift](../deployment/OPENSHIFT_DEPLOY.md) — Helm install and
-  dashboard registration

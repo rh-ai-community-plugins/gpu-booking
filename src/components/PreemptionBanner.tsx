@@ -5,6 +5,7 @@ import {
 } from '@patternfly/react-core';
 import { WarningTriangleIcon } from '@patternfly/react-icons';
 import { PreemptedWorkload } from '../utils/api';
+import './styles.css';
 
 interface PreemptionBannerProps {
   workloads: PreemptedWorkload[];
@@ -17,7 +18,7 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
 
   const toggle = (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-      <WarningTriangleIcon color="var(--pf-t--global--color--nonstatus--orange--default)" />
+      <WarningTriangleIcon color="var(--gpu-external)" />
       <span>{workloads.length} preempted workload{workloads.length !== 1 ? 's' : ''}</span>
     </span>
   );
@@ -28,7 +29,7 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
       border: '1px solid var(--pf-t--global--border--color--default)',
       borderRadius: '8px',
       padding: '8px 16px',
-      backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
+      backgroundColor: 'var(--pf-t--global--background--color--primary--default)',
     }}>
       <ExpandableSection
         toggleContent={toggle}
@@ -37,16 +38,17 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
         isIndented
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-          {workloads.map((w) => (
+          {workloads.map((w, i) => (
             <div
-              key={`${w.namespace}-${w.name}`}
+              // Hidden names repeat, so they do not make a key on their own.
+              key={`${w.namespace}-${w.name}-${i}`}
               style={{
                 display: 'flex',
                 alignItems: 'flex-start',
                 gap: '8px',
                 padding: '6px 8px',
                 borderRadius: '4px',
-                backgroundColor: 'var(--pf-t--global--background--color--primary--default)',
+                backgroundColor: 'var(--pf-t--global--background--color--secondary--default)',
                 fontSize: '13px',
               }}
             >
@@ -54,15 +56,19 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 500 }}>
                   {w.owner}
-                  <span style={{ fontWeight: 400, opacity: 0.7, marginLeft: '6px' }}>
-                    {w.namespace}/{w.name}
-                  </span>
+                  {(w.name || w.namespace !== w.owner) && (
+                    <span style={{ fontWeight: 400, color: 'var(--pf-t--global--text--color--subtle)', marginLeft: '6px' }}>
+                      {w.name ? `${w.namespace}/${w.name}` : w.namespace}
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '12px', opacity: 0.7, marginTop: '2px', wordBreak: 'break-word' }}>
-                  {w.message}
-                </div>
+                {w.message && (
+                  <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '2px', wordBreak: 'break-word' }}>
+                    {w.message}
+                  </div>
+                )}
               </div>
-              <span style={{ fontSize: '11px', opacity: 0.6, whiteSpace: 'nowrap' }}>
+              <span style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--subtle)', whiteSpace: 'nowrap' }}>
                 {formatTimestamp(w.timestamp)}
               </span>
             </div>
