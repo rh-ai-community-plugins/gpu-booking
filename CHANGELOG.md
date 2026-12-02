@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Three admin switches hide namespaces, users or descriptions from non-admins in the booking
+  pages (all visible by default; `POST /api/admin/privacy`, `privacy` in `GET /api/admin`). The
+  backend removes them from its answers; users still see their own bookings in full. With
+  namespaces hidden, or with users hidden for a name that matches the user namespace template,
+  booking for a project that does not exist answers like a project the user does not
+  administer. Importing a database replaces these settings. See
+  [RBAC & Access Control](docs/setup/RBAC.md#limits-of-hiding-names) for the limits.
 - GPUs held by pods Kueue does not manage (model servers, unmanaged namespaces, other teams'
   workloads) show in the grid as **in use outside Kueue** (`source: "external"`) and are not
   bookable: bookings skip them, cancelling returns `external_booking`. The kueue sync finds them

@@ -1,6 +1,6 @@
 # Admin Dashboard
 
-<span class="badge">Topics: Bookings Management, Source Filter, Database Export/Import, Reservation Sync</span>
+<span class="badge">Topics: Bookings Management, Source Filter, Database Export/Import, Reservation Sync, Privacy</span>
 
 ---
 
@@ -19,6 +19,7 @@ Admin access is determined by OpenShift RBAC -- the **Admin** menu entry is show
 The controls card at the top of the page provides:
 
 - **Reservation Sync toggle** -- ON/OFF switch to enable or disable Kueue reservation sync at runtime without redeploying
+- **Hide namespaces**, **Hide users**, **Hide descriptions** -- what non-admins do not see in the booking pages (see **Privacy** below)
 - **Discover GPUs** -- trigger an immediate GPU auto-discovery from the cluster, updating resource types, counts, and capacity without restarting the pod
 - **Export DB** -- download the current SQLite database as a backup
 - **Import DB** -- upload a replacement database file (choose file, then click Import)
@@ -69,7 +70,7 @@ Use the file chooser to select a replacement database file, then click **Import*
 
 <div class="alert alert-warning">
   <strong>Warning</strong>
-  <p>Importing a database replaces all existing bookings. Export a backup first if you want to preserve the current data.</p>
+  <p>Importing a database replaces all existing bookings and the privacy settings: a database from an earlier release has none, so everything is visible. Export a backup first if you want to preserve the current data.</p>
 </div>
 
 ---
@@ -129,6 +130,28 @@ The **Reservation Sync** switch in the controls card controls whether the server
 - **OFF** -- sync and reservation management are paused; existing bookings and ClusterQueues are not affected
 
 This is useful for maintenance windows or debugging without needing to redeploy.
+
+---
+
+## Privacy
+
+Three switches in the controls card hide information from non-admins in the booking pages. All are off by default.
+
+| Switch | What non-admins see |
+|--------|---------------------|
+| **Hide namespaces** | "Hidden namespace" in place of project names |
+| **Hide users** | "Hidden user" in place of usernames. Namespaces named like a user namespace are hidden too, because their name is the username |
+| **Hide descriptions** | No description on other people's bookings |
+
+With **Hide users** or **Hide namespaces**, the preemption banner also leaves out the workload name and message (for a user's own workloads, only the message). A booking does not show the active reservation marker when its owner or its namespace is hidden.
+
+- Users still see in full their own bookings, the bookings they created for a project, and what runs in their own namespace. Their own namespace is never hidden from them.
+- Project administrators do not see their colleagues' bookings of the project in full.
+- Administrators, and this page, are not affected.
+- The settings are stored in the database.
+- Descriptions are free text: hide them too if users write names in them.
+
+The switches only affect the plugin's own pages and API. Users with read access to the cluster can still see the ClusterQueues named after namespaces: see [RBAC & Access Control](rbac).
 
 ---
 

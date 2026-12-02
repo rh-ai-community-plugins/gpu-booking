@@ -18,6 +18,7 @@ import {
   adminDeleteBooking,
   adminDeleteAllBookings,
   adminToggleReservationSync,
+  adminSetPrivacy,
   getPreemptedWorkloads,
   getHealth,
   getNamespaces,
@@ -228,6 +229,20 @@ describe('adminToggleReservationSync', () => {
     const [url, opts] = mockFetch.mock.calls[0];
     expect(url).toBe(`${PROXY_BASE}/admin/reservations`);
     expect(JSON.parse(opts.body)).toEqual({ enabled: true });
+  });
+});
+
+describe('adminSetPrivacy', () => {
+  it('POSTs only the changed settings to /admin/privacy', async () => {
+    const data = { hideNamespaces: false, hideUsers: true, hideDescriptions: false };
+    mockFetch.mockReturnValue(jsonResponse(data));
+
+    const result = await adminSetPrivacy({ hideUsers: true });
+    expect(result).toEqual(data);
+    const [url, opts] = mockFetch.mock.calls[0];
+    expect(url).toBe(`${PROXY_BASE}/admin/privacy`);
+    expect(opts.method).toBe('POST');
+    expect(JSON.parse(opts.body)).toEqual({ hideUsers: true });
   });
 });
 

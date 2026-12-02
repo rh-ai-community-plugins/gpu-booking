@@ -20,6 +20,8 @@ import {
   ModalBody,
   ModalFooter,
   FileUpload,
+  HelperText,
+  HelperTextItem,
   Pagination,
   Split,
   SplitItem,
@@ -41,15 +43,23 @@ import {
   adminDeleteAllBookings,
   adminDeleteOldBookings,
   adminToggleReservationSync,
+  adminSetPrivacy,
   adminExportDatabase,
   adminImportDatabase,
   adminTriggerDiscovery,
   AdminResponse,
+  PrivacySettings,
 } from '../utils/api';
 import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking } from '../utils/constants';
 import ResourceSelector from './ResourceSelector';
 
 type SortKey = 'id' | 'user' | 'resource' | 'slotIndex' | 'date' | 'source' | 'createdAt';
+
+const PRIVACY_SWITCHES: { key: keyof PrivacySettings; label: string }[] = [
+  { key: 'hideNamespaces', label: 'Hide namespaces' },
+  { key: 'hideUsers', label: 'Hide users' },
+  { key: 'hideDescriptions', label: 'Hide descriptions' },
+];
 
 const AdminPage: React.FC = () => {
   const { isAdmin, loading: authLoading } = useAuth();
@@ -140,6 +150,16 @@ const AdminPage: React.FC = () => {
     try {
       const result = await adminToggleReservationSync(enabled);
       setData((prev) => prev ? { ...prev, reservationSyncEnabled: result.reservationSyncEnabled } : prev);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Toggle failed');
+    }
+  };
+
+  const handleTogglePrivacy = async (changes: Partial<PrivacySettings>) => {
+    setError(null);
+    try {
+      const privacy = await adminSetPrivacy(changes);
+      setData((prev) => prev ? { ...prev, privacy } : prev);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Toggle failed');
     }
@@ -303,6 +323,25 @@ const AdminPage: React.FC = () => {
                   </Button>
                 </SplitItem>
               </Split>
+              <Split hasGutter isWrappable style={{ marginTop: '16px' }}>
+                {PRIVACY_SWITCHES.map(({ key, label }) => (
+                  <SplitItem key={key}>
+                    <Switch
+                      id={`privacy-${key}`}
+                      label={label}
+                      aria-describedby="privacy-help"
+                      isChecked={data?.privacy?.[key] || false}
+                      isDisabled={!data}
+                      onChange={(_e, checked) => handleTogglePrivacy({ [key]: checked })}
+                    />
+                  </SplitItem>
+                ))}
+              </Split>
+              <HelperText>
+                <HelperTextItem id="privacy-help">
+                  Applies to non-admins in the booking pages. Users still see their own bookings in full.
+                </HelperTextItem>
+              </HelperText>
             </CardBody>
           </Card>
 

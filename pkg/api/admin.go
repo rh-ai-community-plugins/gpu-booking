@@ -120,6 +120,7 @@ func AdminListBookings(w http.ResponseWriter, r *http.Request) {
 		"config":                 database.GetConfig(BookingWindowDays),
 		"totalSlots":             40,
 		"reservationSyncEnabled": kube.ReservationSyncEnabled,
+		"privacy":                readPrivacy(ctx),
 	})
 }
 
@@ -215,6 +216,41 @@ func AdminReservationToggleHandler(w http.ResponseWriter, r *http.Request) {
 	slog.Info("AUDIT: admin reservation sync toggled", "user", user.Username, "enabled", req.Enabled, "remote_addr", r.RemoteAddr)
 
 	JsonResponse(w, map[string]any{"reservationSyncEnabled": kube.ReservationSyncEnabled})
+}
+
+// AdminPrivacyHandler changes the privacy toggles sent and returns all of them.
+func AdminPrivacyHandler(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	user := GetUser(r)
+	if !user.IsAdmin {
+		HttpError(w, http.StatusForbidden, "admin_required")
+		return
+	}
+
+	var req struct {
+		HideNamespaces   *bool `json:"hideNamespaces"`
+		HideUsers        *bool `json:"hideUsers"`
+		HideDescriptions *bool `json:"hideDescriptions"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		HttpError(w, http.StatusBadRequest, "invalid_request")
+		return
+	}
+
+	if err := database.SetPrivacy(ctx, req.HideNamespaces, req.HideUsers, req.HideDescriptions); err != nil {
+		slog.Error("failed to store privacy settings", "error", err)
+		HttpError(w, http.StatusInternalServerError, "database_error")
+		return
+	}
+	privacy, err := database.GetPrivacy(ctx)
+	if err != nil {
+		slog.Error("failed to read privacy settings back", "error", err)
+		HttpError(w, http.StatusInternalServerError, "database_error")
+		return
+	}
+	slog.Info("AUDIT: admin privacy settings changed", "user", user.Username, "hideNamespaces", privacy.HideNamespaces, "hideUsers", privacy.HideUsers, "hideDescriptions", privacy.HideDescriptions, "remote_addr", r.RemoteAddr)
+
+	JsonResponse(w, privacy)
 }
 
 func AdminExportDatabase(w http.ResponseWriter, r *http.Request) {

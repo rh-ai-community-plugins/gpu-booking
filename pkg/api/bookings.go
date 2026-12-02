@@ -69,6 +69,11 @@ func validateSystemBookingTarget(ctx context.Context, user *UserInfo, target str
 		return "namespace_check_failed", http.StatusInternalServerError
 	}
 	if !exists {
+		// Same answer as for an existing namespace: whether a hidden one
+		// exists must not show.
+		if newRedactor(ctx, user).hidesNamespace(target) {
+			return fmt.Sprintf("you are not an admin of namespace %s", target), http.StatusForbidden
+		}
 		return "namespace_not_found", http.StatusBadRequest
 	}
 	allowed, err := namespaceAdminFn(ctx, user, target)
@@ -175,7 +180,10 @@ func GetBookings(w http.ResponseWriter, r *http.Request) {
 		slog.Error("failed iterating bookings", "error", err)
 	}
 
-	// Build active reservations map: user -> clusterqueue name
+	red := newRedactor(ctx, user)
+
+	// Build active reservations map: user -> clusterqueue name, without the
+	// entries that name someone hidden from the viewer
 	activeRes := map[string]string{}
 	now := time.Now().UTC()
 	for _, b := range bookings {
@@ -189,10 +197,19 @@ func GetBookings(w http.ResponseWriter, r *http.Request) {
 		utcStart := base.Add(time.Duration((float64(b.StartHour) - b.UtcOffset) * float64(time.Hour)))
 		utcEnd := base.Add(time.Duration((float64(b.EndHour) - b.UtcOffset) * float64(time.Hour)))
 		if !now.Before(utcStart) && now.Before(utcEnd) {
+			isSystem := b.BookingType == database.BookingTypeSystem
+			cq := kube.ReservationCQName(b.User, isSystem)
+			if !red.ownRow(b) && (red.hidesOwner(b.User, isSystem) || red.hidesNamespace(cq)) {
+				continue
+			}
 			if _, ok := activeRes[b.User]; !ok {
-				activeRes[b.User] = kube.ReservationCQName(b.User, b.BookingType == database.BookingTypeSystem)
+				activeRes[b.User] = cq
 			}
 		}
+	}
+
+	for i := range bookings {
+		bookings[i] = red.booking(bookings[i])
 	}
 
 	JsonResponse(w, map[string]any{
@@ -389,6 +406,12 @@ func DeleteBooking(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Guessing the ID of a hidden sync row must not confirm its namespace.
+	if newRedactor(ctx, user).hidesRowID(database.Booking{ID: id, User: owner, Source: source}) {
+		HttpError(w, http.StatusNotFound, "not_found")
+		return
+	}
+
 	if source == database.SourceConsumed || source == database.SourceExternal {
 		JsonResponseStatus(w, http.StatusForbidden, map[string]string{"error": source + "_booking"})
 		return
@@ -437,13 +460,15 @@ func BulkCancelHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
+	red := newRedactor(ctx, user)
 	nsAdminCache := map[string]bool{}
 	var deleted []string
 	var errors []string
 	for _, id := range req.IDs {
 		var owner, source, createdBy string
 		err := tx.QueryRowContext(ctx, "SELECT user, source, email FROM bookings WHERE id = ?", id).Scan(&owner, &source, &createdBy)
-		if err == sql.ErrNoRows {
+		// A hidden sync row answers like a missing one (see DeleteBooking).
+		if err == sql.ErrNoRows || err == nil && red.hidesRowID(database.Booking{ID: id, User: owner, Source: source}) {
 			errors = append(errors, fmt.Sprintf("%s: not_found", id))
 			continue
 		}

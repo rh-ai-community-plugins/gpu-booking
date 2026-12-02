@@ -156,6 +156,18 @@ visibility), bound via `RoleBinding` in each user namespace, for example when yo
 Do **not** grant end users write access to ClusterQueues or Cohorts — the plugin's ServiceAccount
 is the only writer, which keeps the cohort math consistent.
 
+## Limits of hiding names
+
+The admin page can hide namespaces, users and descriptions from non-admins (**Hide namespaces**,
+**Hide users**, **Hide descriptions**). The backend then leaves them out of its answers.
+
+- Only the plugin's own pages and API are covered. Anyone with read access to the cluster still
+  sees the rest: with the `kueue-cluster-visibility` role above, users can list the ClusterQueues,
+  which are named after namespaces. Do not bind it to users who must not see these names.
+- Project administrators do not see their colleagues' bookings of their project in full.
+- Users with the `admin` verb see everything.
+- The settings are stored in the database. Importing a database replaces them.
+
 ## Optional guardrail: block manual queue mutation
 
 If users have broad edit rights in their namespaces (e.g. `admin`), a

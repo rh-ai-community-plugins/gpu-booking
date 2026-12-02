@@ -100,6 +100,13 @@ export const bulkCancelBookings = (ids: string[]) =>
   request<BulkCancelResponse>('/bookings/bulk/cancel', { method: 'DELETE', body: JSON.stringify({ ids }) });
 
 // Admin
+// What non-admins do not see in the booking pages
+export interface PrivacySettings {
+  hideNamespaces: boolean;
+  hideUsers: boolean;
+  hideDescriptions: boolean;
+}
+
 export interface AdminResponse {
   bookings: Booking[];
   total: number;
@@ -108,6 +115,7 @@ export interface AdminResponse {
   config: ConfigResponse;
   totalSlots: number;
   reservationSyncEnabled: boolean;
+  privacy: PrivacySettings;
 }
 
 export const adminGetBookings = (params: {
@@ -144,6 +152,10 @@ export const adminToggleReservationSync = (enabled: boolean) =>
     method: 'POST',
     body: JSON.stringify({ enabled }),
   });
+
+// Only the settings sent are changed
+export const adminSetPrivacy = (changes: Partial<PrivacySettings>) =>
+  request<PrivacySettings>('/admin/privacy', { method: 'POST', body: JSON.stringify(changes) });
 
 // GPU Discovery
 export interface DiscoveredFlavor {

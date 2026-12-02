@@ -400,3 +400,49 @@ func TestNamespaceNeedsKueueLabel(t *testing.T) {
 		}
 	}
 }
+
+func TestIsUserNamespace(t *testing.T) {
+	old := UserNamespaceTemplate
+	defer func() { UserNamespaceTemplate = old }()
+	long := strings.Repeat("a", 63)
+	tests := []struct {
+		template, ns string
+		want         bool
+	}{
+		{"user-{username}", "user-alice", true},
+		{"user-{username}", "team-x", false},
+		{"user-{username}", "user", false},
+		{"{username}-gpu", "alice-gpu", true},
+		{"{username}-gpu", "alice", false},
+		{"u-{username}-gpu", "u-alice-gpu", true},
+		{"u-{username}-gpu", "u-alice-lab", false},
+		{"{username}", "team-x", true},
+	}
+	for _, tt := range tests {
+		UserNamespaceTemplate = tt.template
+		if got := IsUserNamespace(tt.ns); got != tt.want {
+			t.Errorf("template %q: IsUserNamespace(%q) = %v, want %v", tt.template, tt.ns, got, tt.want)
+		}
+	}
+	// Names cut at 63 characters lose the end of the template.
+	for _, template := range []string{"user-{username}", "{username}-gpu", "u-{username}-gpu"} {
+		UserNamespaceTemplate = template
+		if ns := UserNamespace(long); !IsUserNamespace(ns) {
+			t.Errorf("template %q: IsUserNamespace(%q) = false", template, ns)
+		}
+	}
+}
+
+func TestSyncBookingNamespace(t *testing.T) {
+	tests := map[string]string{
+		syncBookingID(database.SourceConsumed, "team-x", "nvidia-l4/nvidia.com/gpu", 0, "2026-01-02"): "team-x",
+		syncBookingID(database.SourceExternal, "team-x", "nvidia.com/mig-1g.5gb", 12, "2026-01-02"):   "team-x",
+		"kueue-team-x-mig3g-s0-2026-01-02": "team-x",
+		"booking-123":                      "",
+	}
+	for id, want := range tests {
+		if got := SyncBookingNamespace(id); got != want {
+			t.Errorf("SyncBookingNamespace(%q) = %q, want %q", id, got, want)
+		}
+	}
+}

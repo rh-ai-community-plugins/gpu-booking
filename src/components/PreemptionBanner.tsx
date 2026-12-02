@@ -38,9 +38,10 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
         isIndented
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' }}>
-          {workloads.map((w) => (
+          {workloads.map((w, i) => (
             <div
-              key={`${w.namespace}-${w.name}`}
+              // Hidden names repeat, so they do not make a key on their own.
+              key={`${w.namespace}-${w.name}-${i}`}
               style={{
                 display: 'flex',
                 alignItems: 'flex-start',
@@ -55,13 +56,17 @@ const PreemptionBanner: React.FC<PreemptionBannerProps> = ({ workloads }) => {
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ fontWeight: 500 }}>
                   {w.owner}
-                  <span style={{ fontWeight: 400, color: 'var(--pf-t--global--text--color--subtle)', marginLeft: '6px' }}>
-                    {w.namespace}/{w.name}
-                  </span>
+                  {(w.name || w.namespace !== w.owner) && (
+                    <span style={{ fontWeight: 400, color: 'var(--pf-t--global--text--color--subtle)', marginLeft: '6px' }}>
+                      {w.name ? `${w.namespace}/${w.name}` : w.namespace}
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '2px', wordBreak: 'break-word' }}>
-                  {w.message}
-                </div>
+                {w.message && (
+                  <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)', marginTop: '2px', wordBreak: 'break-word' }}>
+                    {w.message}
+                  </div>
+                )}
               </div>
               <span style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--subtle)', whiteSpace: 'nowrap' }}>
                 {formatTimestamp(w.timestamp)}

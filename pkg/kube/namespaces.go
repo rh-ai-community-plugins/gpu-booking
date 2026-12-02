@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/rh-ai-community-plugins/gpu-booking/pkg/database"
@@ -49,6 +50,18 @@ func UserNamespace(username string) string {
 		ns = ns[:63]
 	}
 	return strings.Trim(ns, "-")
+}
+
+// IsUserNamespace reports whether ns is named like a user namespace, whatever
+// the user.
+func IsUserNamespace(ns string) bool {
+	if ok, _ := path.Match(strings.ReplaceAll(UserNamespaceTemplate, "{username}", "*"), ns); ok {
+		return true
+	}
+	// UserNamespace cuts names at 63 characters and trims dashes, so a long
+	// one may have lost what the template has after {username}.
+	prefix, _, _ := strings.Cut(UserNamespaceTemplate, "{username}")
+	return len(ns) >= 62 && strings.HasPrefix(ns, prefix)
 }
 
 // ReservationCQName returns the ClusterQueue name of a booking owner's

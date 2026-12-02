@@ -140,7 +140,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
 
   return (
     <Td style={{ textAlign: 'center' }}>
-      <div title={external ? `${EXTERNAL_TITLE} Namespace: ${booking.description}` : booking.description || undefined}>
+      <div title={external ? `${EXTERNAL_TITLE}${booking.description ? ` Namespace: ${booking.description}` : ''}` : booking.description || undefined}>
         <div style={{ fontSize: '13px', fontWeight: 500 }}>
           {booking.user}
           {isSystemBooking(booking) && (

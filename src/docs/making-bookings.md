@@ -196,7 +196,7 @@ If a booking operation fails, an error banner appears at the top of the page. Co
 | `consumed_booking` | You tried to cancel a Kueue auto-booking. Use the Override button instead, or contact an admin. |
 | `external_booking` | You tried to cancel a GPU in use outside Kueue. It frees up when the pod holding it stops. |
 | `admin_required` | You tried to create a system booking without admin permissions. |
-| `you are not an admin of namespace <name>` | You tried to book for a project you are not an administrator of. Ask a project or cluster admin to make the booking. |
+| `you are not an admin of namespace <name>` | You tried to book for a project you are not an administrator of (or that does not exist, when its name would be hidden from you). Ask a project or cluster admin to make the booking. |
 | `invalid_namespace` | The target project is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |
 | `a ClusterQueue named <name> exists and is not managed by the plugin` | The reservation queue of that namespace would be named `<name>`, but a ClusterQueue with that name already exists. Ask a cluster admin to rename or remove it. |
 | `namespace_not_found` | The target project does not exist in the cluster (it may have been deleted). |

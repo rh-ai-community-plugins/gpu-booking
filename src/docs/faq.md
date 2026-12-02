@@ -30,6 +30,10 @@ Use the GPU type toggle bar under the calendar: click a type to add it to or rem
 
 Bookings are stored as date strings (e.g. `2026-04-07`). If your colleague is in a different timezone, their "today" may be a different calendar date to yours. The GPU Usage Overview automatically combines both your local date and the UTC date when they differ, so you should see all current bookings there. You can also click the adjacent date in the calendar to check.
 
+### Why do I see "Hidden user" or "Hidden namespace"?
+
+An administrator chose to hide the names of other users or their projects. Two cells with the same label are not necessarily the same person. Your own bookings are always shown in full. Your own namespace is never hidden from you. Bookings of a project you administer made by someone else are hidden too. Descriptions can also be hidden.
+
 ### Can I see past bookings?
 
 Yes. Navigate back to previous months using the calendar arrows. Past dates show as read-only with a **HISTORY** badge.
@@ -88,7 +92,7 @@ It may. When you override, Kueue reduces the shared pool quota and may preempt t
 
 ### How do I see which workloads have been preempted?
 
-A collapsible banner appears between the GPU Usage Overview and the calendar whenever any workloads have been preempted. Click it to expand and see the owner, workload name, preemption reason, and timestamp for each one. It updates every 30 seconds and hides when there are no preempted workloads. See [Kueue & Auto-Bookings](kueue) for more details.
+A collapsible banner appears between the GPU Usage Overview and the calendar whenever any workloads have been preempted. Click it to expand and see the owner, workload name, preemption reason, and timestamp for each one (some of it can be hidden by an administrator). It updates every 30 seconds and hides when there are no preempted workloads. See [Kueue & Auto-Bookings](kueue) for more details.
 
 ### Why do consumed bookings keep reappearing after an admin deletes them?
 

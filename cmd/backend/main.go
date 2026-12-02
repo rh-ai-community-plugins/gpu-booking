@@ -134,6 +134,7 @@ func main() {
 	apiRouter.HandleFunc("/admin", api.AdminListBookings).Methods("GET")
 	apiRouter.HandleFunc("/admin", api.AdminDeleteBooking).Methods("DELETE")
 	apiRouter.HandleFunc("/admin/reservations", api.AdminReservationToggleHandler).Methods("POST")
+	apiRouter.HandleFunc("/admin/privacy", api.AdminPrivacyHandler).Methods("POST")
 	apiRouter.HandleFunc("/admin/discover", api.AdminDiscoverGPUHandler).Methods("POST")
 	apiRouter.HandleFunc("/admin/database/export", api.AdminExportDatabase).Methods("GET")
 	apiRouter.HandleFunc("/admin/database/import", api.AdminImportDatabase).Methods("POST")

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -1023,4 +1024,20 @@ func syncBookingID(source, namespace, resource string, slotIndex int, date strin
 		return '-'
 	}, strings.ToLower(resource))
 	return fmt.Sprintf("%s_%s_%s_s%d_%s", prefix, namespace, typ, slotIndex, date)
+}
+
+// legacySyncBookingID matches the sync row IDs of earlier releases:
+// "kueue-<ns>-<resource>-s<slot>-<date>", with no "-" in the resource.
+var legacySyncBookingID = regexp.MustCompile(`^kueue-(.+)-[a-z0-9]+-s\d+-\d{4}-\d{2}-\d{2}$`)
+
+// SyncBookingNamespace returns the namespace in the ID of a kueue sync row, or
+// "" when the ID is not one.
+func SyncBookingNamespace(id string) string {
+	if parts := strings.SplitN(id, "_", 3); len(parts) == 3 {
+		return parts[1]
+	}
+	if m := legacySyncBookingID.FindStringSubmatch(id); m != nil {
+		return m[1]
+	}
+	return ""
 }

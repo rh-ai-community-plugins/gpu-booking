@@ -1,6 +1,7 @@
 package database
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -333,6 +334,11 @@ func OpenDB(dbPath string) error {
 		return fmt.Errorf("creating table: %w", err)
 	}
 
+	_, err = db.Exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+	if err != nil {
+		return fmt.Errorf("creating settings table: %w", err)
+	}
+
 	// Indexes for query performance
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(date)")
 	db.Exec("CREATE INDEX IF NOT EXISTS idx_bookings_resource_date ON bookings(resource, date)")
@@ -417,6 +423,70 @@ func LoadConfigFromFile(path string) error {
 	}
 	SetGPUConfig(updated)
 	return nil
+}
+
+// Privacy holds the admin toggles that hide names and descriptions from
+// non-admins.
+type Privacy struct {
+	HideNamespaces   bool `json:"hideNamespaces"`
+	HideUsers        bool `json:"hideUsers"`
+	HideDescriptions bool `json:"hideDescriptions"`
+}
+
+// settings keys of the Privacy toggles. An absent key means visible; any
+// stored value but "false" means hidden.
+const (
+	settingHideNamespaces   = "hide_namespaces"
+	settingHideUsers        = "hide_users"
+	settingHideDescriptions = "hide_descriptions"
+)
+
+// GetPrivacy reads the privacy toggles.
+func GetPrivacy(ctx context.Context) (Privacy, error) {
+	var p Privacy
+	rows, err := db.QueryContext(ctx, "SELECT key, value FROM settings")
+	if err != nil {
+		return p, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return p, err
+		}
+		hide := value != "false"
+		switch key {
+		case settingHideNamespaces:
+			p.HideNamespaces = hide
+		case settingHideUsers:
+			p.HideUsers = hide
+		case settingHideDescriptions:
+			p.HideDescriptions = hide
+		}
+	}
+	return p, rows.Err()
+}
+
+// SetPrivacy stores the given privacy toggles; nil ones keep their value.
+func SetPrivacy(ctx context.Context, hideNamespaces, hideUsers, hideDescriptions *bool) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for key, value := range map[string]*bool{
+		settingHideNamespaces:   hideNamespaces,
+		settingHideUsers:        hideUsers,
+		settingHideDescriptions: hideDescriptions,
+	} {
+		if value == nil {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", key, fmt.Sprint(*value)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func ScanBooking(rows *sql.Rows) (Booking, error) {
