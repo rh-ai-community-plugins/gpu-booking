@@ -52,7 +52,7 @@ By default a booking reserves GPUs for **your own namespace** (`user-<username>`
 ### Choosing the project
 
 1. Open the booking dialog (click **Reserve** in the grid, or **Book GPU** under the calendar)
-2. In **Book for**, pick the project. Your own namespace is selected by default
+2. In **Book for**, pick the project. Your own namespace is selected by default. If it does not exist and you are not allowed to create projects, the dialog says so and you must pick a project you administer; with none, ask an administrator to create your namespace or to make you an administrator of a project
 3. Choose the date range, hours, and resources as usual
 4. Click **Book N resources for &lt;project&gt;**
 
@@ -200,7 +200,7 @@ If a booking operation fails, an error banner appears at the top of the page. Co
 | `invalid_namespace` | The target project is not a valid Kubernetes namespace name (lowercase letters, numbers, and dashes, max 63 characters). |
 | `a ClusterQueue named <name> exists and is not managed by the plugin` | The reservation queue of that namespace would be named `<name>`, but a ClusterQueue with that name already exists. Ask a cluster admin to rename or remove it. |
 | `namespace_not_found` | The target project does not exist in the cluster (it may have been deleted). |
-| `user_namespace_missing` | Your booking namespace does not exist and you are not allowed to create projects. Ask a cluster admin to create it. |
+| Your namespace does not exist and cannot be created for you (`user_namespace_missing`) | Your booking namespace does not exist and you are not allowed to create projects, or the plugin is configured not to create it. Ask a cluster admin to create it. |
 | `namespace_create_failed` | Creating your booking namespace failed. Try again, or ask a cluster admin to check the backend logs. |
 | Network error | The server may be temporarily unavailable. Try refreshing the page. |
 

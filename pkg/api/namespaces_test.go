@@ -184,6 +184,63 @@ func TestNamespacesOwnNamespaceOutsideDashboardList(t *testing.T) {
 	}
 }
 
+func TestNamespacesMissingOwnNamespace(t *testing.T) {
+	boom := errors.New("boom")
+	cases := []struct {
+		name         string
+		listed       bool
+		exists       bool
+		existsErr    error
+		provision    bool
+		canCreate    bool
+		canCreateErr error
+		missing      bool
+	}{
+		{name: "exists", exists: true, provision: true},
+		{name: "listed", listed: true, provision: true},
+		{name: "user may create it", provision: true, canCreate: true},
+		{name: "user may not create it", provision: true, missing: true},
+		{name: "provisioning off", canCreate: true, missing: true},
+		{name: "exists without provisioning", exists: true},
+		{name: "existence check fails", existsErr: boom, provision: true},
+		{name: "permission check fails", provision: true, canCreateErr: boom},
+	}
+	origExists, origCreate, origProvision, origAdmin := namespaceExistsFn, canCreateProjectFn, kube.NamespaceProvisioning, namespaceAdminFn
+	t.Cleanup(func() {
+		namespaceExistsFn, canCreateProjectFn, kube.NamespaceProvisioning, namespaceAdminFn = origExists, origCreate, origProvision, origAdmin
+	})
+	namespaceAdminFn = func(context.Context, *UserInfo, string) (bool, error) { return true, nil }
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			projects := []string{"team-a"}
+			if c.listed {
+				projects = append(projects, "user-testuser")
+			}
+			withProjects(t, projects, nil)
+			namespaceExistsFn = func(string) (bool, error) { return c.exists, c.existsErr }
+			canCreateProjectFn = func(context.Context, *UserInfo) (bool, error) { return c.canCreate, c.canCreateErr }
+			kube.NamespaceProvisioning = c.provision
+
+			w := httptest.NewRecorder()
+			NamespacesHandler(w, reqWithUser(httptest.NewRequest(http.MethodGet, "/namespaces", nil), testUser()))
+			var resp struct {
+				Namespaces       []bookableNamespace `json:"namespaces"`
+				MissingNamespace string              `json:"missingNamespace"`
+			}
+			if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+				t.Fatalf("decode: %v", err)
+			}
+			want, wantMissing := []bookableNamespace{{Name: "user-testuser", Default: true}, {Name: "team-a"}}, ""
+			if c.missing {
+				want, wantMissing = []bookableNamespace{{Name: "team-a"}}, "user-testuser"
+			}
+			if !reflect.DeepEqual(resp.Namespaces, want) || resp.MissingNamespace != wantMissing {
+				t.Errorf("got %+v, missing %q; want %+v, missing %q", resp.Namespaces, resp.MissingNamespace, want, wantMissing)
+			}
+		})
+	}
+}
+
 func TestNamespacesNoLabelFlagWithoutProvisioning(t *testing.T) {
 	withUserProjects(t, []kube.UserProject{{Name: "user-testuser"}, {Name: "serving"}}, nil)
 	orig := kube.NamespaceProvisioning

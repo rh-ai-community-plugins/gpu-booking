@@ -40,7 +40,7 @@ The Helm chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding
 | API group | Resources | Verbs | Why |
 |---|---|---|---|
 | `authentication.k8s.io` | `tokenreviews` | `create` | Verify user Bearer tokens |
-| `authorization.k8s.io` | `subjectaccessreviews` | `create` | Determine admin users |
+| `authorization.k8s.io` | `subjectaccessreviews` | `create` | Determine admin users, the projects a user administers, and whether they may create projects |
 | `kueue.x-k8s.io` | `clusterqueues` | `get, list, create, patch, delete` | Reservation queues + shared pool |
 | `kueue.x-k8s.io` | `localqueues` | `get, list, create, patch, delete` | `reserved` LocalQueue per namespace |
 | `kueue.x-k8s.io` | `cohorts` | `get, create, patch` | Shrink/restore the `unreserved` cohort |

@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   The dialog always shows **Book for**, and warns before booking for a project that is not yet
   managed by Kueue (the plugin adds the `kueue.openshift.io/managed` label when the reservation
   starts). `GET /api/namespaces` returns `needsKueueLabel` for such projects.
+- When the user's own namespace does not exist and they may not create projects, the booking
+  dialog says so and only offers the projects they administer, instead of failing on submit with
+  `user_namespace_missing`. `GET /api/namespaces` then leaves it out and returns its name as
+  `missingNamespace`.
 - `POST /api/bookings/bulk` now rejects dates outside the booking window (`invalid_date`), like
   single bookings.
 - **Breaking on clusters with several GPU models.** Bookings are keyed `<model>/<resource>`

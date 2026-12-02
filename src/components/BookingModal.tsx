@@ -78,6 +78,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
   const [namespaces, setNamespaces] = React.useState<BookableNamespace[]>([]);
   const [nsStatus, setNsStatus] = React.useState<'loading' | 'loaded' | 'error'>('loading');
   const [nsTruncated, setNsTruncated] = React.useState(false);
+  const [missingNamespace, setMissingNamespace] = React.useState('');
   const [targetNamespace, setTargetNamespace] = React.useState('');
   const [submitting, setSubmitting] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -87,10 +88,11 @@ const BookingModal: React.FC<BookingModalProps> = ({
     let cancelled = false;
     setNsStatus('loading');
     getNamespaces()
-      .then(({ namespaces: list, truncated }) => {
+      .then(({ namespaces: list, truncated, missingNamespace: missing }) => {
         if (cancelled) return;
         setNamespaces(list);
         setNsTruncated(!!truncated);
+        setMissingNamespace(missing ?? '');
         setTargetNamespace(list.find((n) => n.default)?.name ?? '');
         setNsStatus('loaded');
       })
@@ -98,6 +100,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
         // Without the list the booking goes to the user's own namespace.
         if (cancelled) return;
         setNamespaces([]);
+        setMissingNamespace('');
         setTargetNamespace('');
         setNsStatus('error');
       });
@@ -111,6 +114,9 @@ const BookingModal: React.FC<BookingModalProps> = ({
   // Only a namespace other than the user's own is sent (system booking).
   const selectedTarget =
     targetNamespace && targetNamespace !== defaultNamespace ? targetNamespace : undefined;
+
+  // No namespace of their own: the user has to pick a project first.
+  const needsProject = !editBooking && !!missingNamespace && !targetNamespace;
 
   const utcOffset = getUtcOffsetHours(start);
 
@@ -151,7 +157,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
   );
 
   const handleSubmit = async () => {
-    if (totalResources === 0) return;
+    if (totalResources === 0 || needsProject) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -166,7 +172,12 @@ const BookingModal: React.FC<BookingModalProps> = ({
         selectedTarget,
       );
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to create bookings');
+      const message = e instanceof Error ? e.message : 'Failed to create bookings';
+      setError(
+        message === 'user_namespace_missing'
+          ? 'Your namespace does not exist and cannot be created for you. Ask an administrator to create it.'
+          : message,
+      );
       setSubmitting(false);
     }
   };
@@ -250,11 +261,26 @@ const BookingModal: React.FC<BookingModalProps> = ({
                   id="book-for"
                   value={targetNamespace}
                   onChange={(_e, val) => setTargetNamespace(val)}
-                  isDisabled={namespaces.length < 2}
-                  aria-describedby={selectedNamespace?.needsKueueLabel ? 'book-for-kueue-warning' : undefined}
+                  isDisabled={namespaces.length < (missingNamespace ? 1 : 2)}
+                  aria-describedby={
+                    [
+                      missingNamespace && 'book-for-missing-namespace',
+                      selectedNamespace?.needsKueueLabel && 'book-for-kueue-warning',
+                    ]
+                      .filter(Boolean)
+                      .join(' ') || undefined
+                  }
                   aria-label="Book for"
                   style={{ maxWidth: '320px' }}
                 >
+                  {missingNamespace && (
+                    <FormSelectOption
+                      value=""
+                      label={namespaces.length > 0 ? 'Select a project' : 'No project available'}
+                      isPlaceholder
+                      isDisabled
+                    />
+                  )}
                   {namespaces.map((n) => (
                     <FormSelectOption
                       key={n.name}
@@ -263,6 +289,18 @@ const BookingModal: React.FC<BookingModalProps> = ({
                     />
                   ))}
                 </FormSelect>
+              )}
+              {nsStatus === 'loaded' && missingNamespace && (
+                <FormHelperText>
+                  <HelperText isLiveRegion>
+                    <HelperTextItem variant="warning" id="book-for-missing-namespace">
+                      Your namespace <strong>{missingNamespace}</strong> does not exist and cannot be created for you.{' '}
+                      {namespaces.length > 0
+                        ? 'Select a project you administer, or ask an administrator to create your namespace.'
+                        : 'Ask an administrator to create it, or to make you an administrator of a project.'}
+                    </HelperTextItem>
+                  </HelperText>
+                </FormHelperText>
               )}
               {nsStatus === 'loaded' && selectedNamespace?.needsKueueLabel && (
                 <FormHelperText>
@@ -371,7 +409,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
         <Button
           variant="primary"
           onClick={handleSubmit}
-          isDisabled={submitting || totalResources === 0 || (!editBooking && nsStatus === 'loading')}
+          isDisabled={submitting || totalResources === 0 || needsProject || (!editBooking && nsStatus === 'loading')}
           isLoading={submitting}
         >
           {editBooking

@@ -29,8 +29,8 @@ backend to adding the two labels to namespaces.
 Do the steps below yourself when:
 
 - users cannot create projects on your cluster (self-provisioning disabled): create their
-  namespaces with [step 3](#3-onboard-a-user), otherwise their bookings are refused with
-  `user_namespace_missing`;
+  namespaces with [step 3](#3-onboard-a-user), or make them admins of a dashboard project
+  ([step 4](#4-project-namespaces)); otherwise they cannot book (`user_namespace_missing`);
 - you manage Kueue objects with GitOps: set `kueue.manageBaseline=false` and declare steps 1–2
   in Git;
 - you want a different namespace name: set `userNamespaces.template`, e.g. `{username}` or
@@ -143,7 +143,9 @@ Bookings go to the namespace **`user-<username>`** (`userNamespaces.template`): 
 username, lowercased, with any `@domain` removed and other characters replaced by `-`
 (`Alice.Smith@example.com` → `user-alice-smith`). With `userNamespaces.provision=true` the
 plugin creates it at the first booking when the user is allowed to create projects; otherwise
-create it as below, or the booking is refused with `user_namespace_missing`.
+create it as below. Until then the booking dialog tells the user their namespace is missing and
+only lets them book for a project they administer ([step 4](#4-project-namespaces)); the API
+refuses the booking with `user_namespace_missing`.
 
 ```bash
 USERNAME=alice

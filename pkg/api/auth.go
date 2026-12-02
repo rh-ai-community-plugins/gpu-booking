@@ -204,6 +204,30 @@ var namespaceAdminFn = func(ctx context.Context, user *UserInfo, ns string) (boo
 	return sar.Status.Allowed, nil
 }
 
+// canCreateProjectFn reports whether the user may create projects (OpenShift
+// self-provisioning). Skipped when no Kubernetes client is configured (local
+// development). Overridden in tests.
+var canCreateProjectFn = func(ctx context.Context, user *UserInfo) (bool, error) {
+	if authClient == nil {
+		return true, nil
+	}
+	sar, err := authClient.AuthorizationV1().SubjectAccessReviews().Create(ctx, &authorizationv1.SubjectAccessReview{
+		Spec: authorizationv1.SubjectAccessReviewSpec{
+			User:   user.Username,
+			Groups: user.Groups,
+			ResourceAttributes: &authorizationv1.ResourceAttributes{
+				Group:    "project.openshift.io",
+				Resource: "projectrequests",
+				Verb:     "create",
+			},
+		},
+	}, metav1.CreateOptions{})
+	if err != nil {
+		return false, err
+	}
+	return sar.Status.Allowed, nil
+}
+
 func MeHandler(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	JsonResponse(w, user)

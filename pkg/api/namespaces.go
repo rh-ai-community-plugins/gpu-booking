@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -38,6 +39,29 @@ var ownNamespaceNeedsLabelFn = func(ns string) (bool, error) {
 	return kube.NamespaceNeedsKueueLabel(ns)
 }
 
+// ownNamespaceMissing reports whether the user's own namespace does not exist
+// and would not be created by a booking (see ensureUserNamespaceFn). A failed
+// check counts as not missing: the booking itself is checked again.
+func ownNamespaceMissing(ctx context.Context, user *UserInfo, ns string) bool {
+	exists, err := namespaceExistsFn(ns)
+	if err != nil {
+		slog.Error("user namespace check failed", "namespace", ns, "error", err)
+		return false
+	}
+	if exists {
+		return false
+	}
+	if !kube.NamespaceProvisioning {
+		return true
+	}
+	allowed, err := canCreateProjectFn(ctx, user)
+	if err != nil {
+		slog.Error("project creation check failed", "user", user.Username, "error", err)
+		return false
+	}
+	return !allowed
+}
+
 type bookableNamespace struct {
 	Name    string `json:"name"`
 	Default bool   `json:"default"`
@@ -50,13 +74,14 @@ type bookableNamespace struct {
 
 // NamespacesHandler lists the namespaces the current user can book for: their
 // own user namespace first (the default, even if not created yet), then the
-// dashboard projects they administer. "truncated" is true when not every
+// dashboard projects they administer. When the own namespace does not exist
+// and the user may not create it, it is left out and named in
+// "missingNamespace". "truncated" is true when not every
 // visible project could be checked; booking still accepts any namespace the
 // user administers.
 func NamespacesHandler(w http.ResponseWriter, r *http.Request) {
 	user := GetUser(r)
 	own := kube.UserNamespace(user.Username)
-	namespaces := []bookableNamespace{{Name: own, Default: true}}
 
 	projects, err := listUserProjectsFn(r)
 	if err != nil {
@@ -71,16 +96,24 @@ func NamespacesHandler(w http.ResponseWriter, r *http.Request) {
 			candidates = append(candidates, p.Name)
 		}
 	}
+	_, ownListed := needsLabel[own]
+	missingNamespace := ""
+	namespaces := []bookableNamespace{}
+	if !ownListed && ownNamespaceMissing(r.Context(), user, own) {
+		missingNamespace = own
+	}
 	if !kube.NamespaceProvisioning {
 		needsLabel = map[string]bool{}
-	} else if _, listed := needsLabel[own]; !listed {
+	} else if !ownListed && missingNamespace == "" {
 		need, err := ownNamespaceNeedsLabelFn(own)
 		if err != nil {
 			slog.Error("checking own namespace labels failed", "namespace", own, "error", err)
 		}
 		needsLabel[own] = need
 	}
-	namespaces[0].NeedsKueueLabel = needsLabel[own]
+	if missingNamespace == "" {
+		namespaces = append(namespaces, bookableNamespace{Name: own, Default: true, NeedsKueueLabel: needsLabel[own]})
+	}
 
 	truncated := false
 	if !user.IsAdmin {
@@ -117,5 +150,9 @@ func NamespacesHandler(w http.ResponseWriter, r *http.Request) {
 		namespaces = append(namespaces, bookableNamespace{Name: ns, NeedsKueueLabel: needsLabel[ns]})
 	}
 
-	JsonResponse(w, map[string]any{"namespaces": namespaces, "truncated": truncated})
+	resp := map[string]any{"namespaces": namespaces, "truncated": truncated}
+	if missingNamespace != "" {
+		resp["missingNamespace"] = missingNamespace
+	}
+	JsonResponse(w, resp)
 }

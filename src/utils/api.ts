@@ -81,6 +81,9 @@ export interface NamespacesResponse {
   namespaces: BookableNamespace[];
   // true when not every visible project could be checked
   truncated?: boolean;
+  // the user's own namespace, when it does not exist and they may not create
+  // it: it is not in namespaces
+  missingNamespace?: string;
 }
 
 export const getNamespaces = () => request<NamespacesResponse>('/namespaces');
