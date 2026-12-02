@@ -11,17 +11,17 @@ Every reservation in the booking app is backed by real Kubernetes objects. This 
 All GPU quota lives in a single Cohort named `unreserved` with two rules:
 
 1. **The cohort owns the whole pool initially.** Unreserved workloads *borrow* — their ClusterQueue has `nominalQuota: 0`.
-2. **A reservation carves quota out of the cohort.** The cohort shrinks by exactly the reserved amount and a per-user ClusterQueue is created with that quota, protected.
+2. **A reservation carves quota out of the cohort.** The cohort shrinks by exactly the reserved amount and a ClusterQueue for the booked namespace is created with that quota, protected.
 
 ```
 Cohort: unreserved
 ├── ClusterQueue: unreserved            (borrows everything, quota 0)
-├── ClusterQueue: unreserved-priority   (borrows, may preempt other borrowers)
+├── ClusterQueue: unreserved-priority   (optional, not created by the plugin)
 ├── ClusterQueue: user-alice            (her reservation -- protected)
 └── ClusterQueue: user-bob              (his reservation -- protected)
 ```
 
-**Borrowing** is "can I use your unused quota?"; **reclaiming** is "I need my quota back". User queues get `reclaimWithinCohort: Any` and `borrowWithinCohort: Never` — they can preempt any borrower to take their reservation back, but never borrow themselves. That is why a reserved slot is a guarantee, and why preempted workloads simply re-queue.
+**Borrowing** is "can I use your unused quota?"; **reclaiming** is "I need my quota back". Reservation queues get `reclaimWithinCohort: Any` and `borrowWithinCohort: Never` — they can preempt any borrower to take their reservation back, but never borrow themselves. That is why a reserved slot is a guarantee, and why preempted workloads simply re-queue.
 
 <div class="alert alert-warning">
   <strong>Quotas are additive.</strong> The shared <code>unreserved</code> ClusterQueue must keep <code>nominalQuota: 0</code>. A non-zero quota there would be added on top of the cohort and silently inflate the total.
@@ -46,11 +46,11 @@ When a reservation becomes active, the sync applies three objects. For user `ali
 |--------|------|---------|
 | ClusterQueue | `user-alice` | Cohort `unreserved`, protected quota (2 GPU + share-based CPU/memory), label `gpubooking.openshift.io/until` |
 | LocalQueue | `reserved` (in `user-alice`) | Points at `user-alice` |
-| HardwareProfiles | `reserved-gpu`, ... | One per reserved resource type, wired to the `reserved` LocalQueue |
+| HardwareProfiles | `reserved-gpu`, ... (`reserved-<model>-gpu` with several GPU models, e.g. `reserved-nvidia-l40s-gpu`) | One per GPU type (max 0 for those not booked; with several GPU models, one per booked type), wired to the `reserved` LocalQueue |
 
-- The namespace is `user-<username>` (created on demand) — or the project picked under **Book for** when [booking for a project you administer](making-bookings). There is **one ClusterQueue per namespace, named after it**: all active bookings for that namespace add up in it. (Earlier releases used `system-<namespace>` queues for project bookings; they are drained and removed automatically.)
+- The namespace is `user-<username>` (created at the user's first booking if they may create projects) — or the project picked under **Book for** when [booking for a project you administer](making-bookings). There is **one ClusterQueue per namespace, named after it**: all active bookings for that namespace add up in it. (Earlier releases used `system-<namespace>` queues for project bookings; they are drained and removed automatically.)
 - The plugin never takes over a ClusterQueue it did not create: booking for a namespace whose name matches an existing unmanaged ClusterQueue (e.g. `unreserved`) is refused.
-- CPU/memory for the quota follow each resource type's GPU-equivalent **share** (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), floored at 2 CPU / 8Gi.
+- CPU/memory for the quota follow each resource type's **share**: its GPU equivalent (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU) divided by the total GPU equivalents of that model's nodes. Each GPU type of a booked model adds at least 2 CPU / 8Gi, booked or not.
 - All three objects carry the `gpubooking.openshift.io/until` label (unix timestamp of the booking end).
 
 ## Expiry and cleanup

@@ -34,7 +34,7 @@ With the default chart values there is nothing to set up. The plugin:
 - adds the Kueue/dashboard labels and a `default` LocalQueue to every namespace it books into;
 - manages the `unreserved` Cohort and the per-booking queues and hardware profiles.
 
-It never modifies objects that already exist, except the `unreserved` ClusterQueue it created (label `gpubooking.openshift.io/managed: baseline`), which it keeps listing every GPU flavor. With `kueue.manageBaseline=false` on a cluster with several GPU models, create one flavor per model with `nodeLabels: {nvidia.com/gpu.product: <product>}`; the backend logs the missing ones. If users cannot create projects on your cluster, create their namespaces yourself:
+It never modifies existing flavors, queues or labels, except the `unreserved` ClusterQueue it created (label `gpubooking.openshift.io/managed: baseline`), which it keeps listing every GPU flavor. With `kueue.manageBaseline=false` on a cluster with several GPU models, create one flavor per model with `nodeLabels: {nvidia.com/gpu.product: <product>}`; the backend logs the missing ones. If users cannot create projects on your cluster, make them administrators of a dashboard project to book for, or create their namespaces yourself:
 
 ```bash
 oc create namespace user-alice

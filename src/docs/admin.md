@@ -8,7 +8,7 @@
 
 The admin dashboard provides a centralised view of all bookings across the cluster, with tools to manage bookings, control Kueue reservation sync, and export or import the database.
 
-Admin access is determined by OpenShift RBAC -- the **Admin** menu entry is shown to OpenShift AI administrators (cluster admins included), and using the page requires the `gpubooking.openshift.io/bookings:admin` permission. No separate login is required.
+Admin access is determined by OpenShift RBAC -- the **Admin** menu entry is shown to OpenShift AI administrators (cluster admins included), and using the page requires the `admin` permission on `gpubooking.openshift.io/bookings` (the `gpu-booking-admin` role); without it the page shows **Access Denied**. See [RBAC & Access Control](rbac). No separate login is required.
 
 ![images/admin-overview.png](images/admin-overview.png)
 
@@ -18,11 +18,11 @@ Admin access is determined by OpenShift RBAC -- the **Admin** menu entry is show
 
 The controls card at the top of the page provides:
 
-- **Reservation Sync toggle** -- ON/OFF switch to enable or disable Kueue reservation sync at runtime without redeploying
+- **Reservation Sync toggle** -- ON/OFF switch to enable or disable the reservation sync at runtime without redeploying
 - **Hide namespaces**, **Hide users**, **Hide descriptions** -- what non-admins do not see in the booking pages (see **Privacy** below)
-- **Discover GPUs** -- trigger an immediate GPU auto-discovery from the cluster, updating resource types, counts, and capacity without restarting the pod
+- **Discover GPUs** -- trigger an immediate GPU auto-discovery from the cluster, updating resource types, counts, and capacity without restarting the pod. Refused when GPU discovery is turned off in the chart (`gpuDiscovery.enabled=false`)
 - **Export DB** -- download the current SQLite database as a backup
-- **Import DB** -- upload a replacement database file (choose file, then click Import)
+- **Choose DB** -- upload a replacement database file (choose the file, then click **Import**)
 - **Delete All Old** -- remove all bookings before today's date with confirmation
 - **Delete All** -- remove all bookings with confirmation
 
@@ -32,7 +32,7 @@ The controls card at the top of the page provides:
 
 The resource selector cards filter the bookings table by GPU type. All resource types are selected by default. Click a card to show only that resource type; Ctrl+click (Cmd+click on Mac) to toggle individual types on or off.
 
-The booking count updates to reflect the current filter, e.g. "18 of 129 bookings".
+The booking count shows how many bookings the page lists out of all those found by the server, e.g. "18 of 129 bookings".
 
 ![images/admin-resource-filter.png](images/admin-resource-filter.png)
 
@@ -45,8 +45,9 @@ The source filter buttons let you narrow bookings by their origin:
 - **All** -- show all bookings (default)
 - **Reserved** -- show only user-created bookings
 - **Consumed** -- show only Kueue auto-bookings
+- **Outside Kueue** -- show only GPUs in use outside Kueue
 
-Each button displays a count badge showing how many bookings match that source. The source filter works in combination with the resource filter and text filter.
+The source filter works in combination with the resource filter and text filter.
 
 ---
 
@@ -66,7 +67,7 @@ Click **Export DB** to download the current `bookings.db` file. The server flush
 
 ### Import
 
-Use the file chooser to select a replacement database file, then click **Import**. Accepted formats: `.db`, `.sqlite`, `.sqlite3` (max 100MB).
+Click **Choose DB** to select a replacement SQLite database file (max 100MB), then click **Import**.
 
 <div class="alert alert-warning">
   <strong>Warning</strong>
@@ -81,16 +82,16 @@ The main table lists all bookings with sortable columns:
 
 | Column | Description |
 |--------|-------------|
-| **ID** | Unique booking identifier (deterministic for Kueue bookings, random for user bookings) |
-| **User** | The booking owner (OpenShift username, Kueue namespace, or target project for system bookings) |
-| **Resource** | GPU resource type (e.g. `nvidia.com/gpu`, `nvidia.com/mig-*`) |
+| **ID** | Unique booking identifier (deterministic for auto-bookings, time-based for user bookings) |
+| **User** | The booking owner (OpenShift username, owner of the namespace for auto-bookings, or target project for system bookings) |
+| **Resource** | Booking key of the GPU type (e.g. `nvidia-l40s/nvidia.com/gpu`) |
 | **Slot** | Slot index (0-based) |
 | **Date** | Booking date (YYYY-MM-DD) |
-| **Source** | `reserved` (user) or `consumed` (Kueue), colour-coded |
+| **Source** | `reserved` (user), `consumed` (Kueue) or `external` (in use outside Kueue), colour-coded |
 | **Created** | Timestamp when the booking was created |
-| **Actions** | Delete button with confirmation |
+| **Actions** | Delete button with confirmation (none on `external` bookings) |
 
-Click any sortable column header to sort ascending; click again to reverse.
+Click any sortable column header to sort; click again to reverse. The table shows 100 bookings per page by default.
 
 ![images/admin-bookings-table.png](images/admin-bookings-table.png)
 
@@ -98,11 +99,11 @@ Click any sortable column header to sort ascending; click again to reverse.
 
 ## System Bookings
 
-A booking made for a project other than the creator's own namespace is a **system booking**. Any user can make one from the **Book for** selector of the booking dialog for a dashboard project they administer (they can create RoleBindings in it); cluster administrators can pick any dashboard project (e.g. `demo-maas` for shared MaaS model-serving capacity). See [Making Bookings](making-bookings) for details.
+A booking made for a project other than the creator's own namespace is a **system booking**. Any user can make one from the **Book for** selector of the booking dialog for a dashboard project they administer (they can create RoleBindings in it); GPU Booking administrators can pick any dashboard project they can see (e.g. `demo-maas` for shared MaaS model-serving capacity). See [Making Bookings](making-bookings) for details.
 
 In the bookings table, system bookings show the **target namespace** in the User column with a blue **system** badge. The creating user is recorded in the audit log and in the booking's email field.
 
-To delete a system booking, use the table's **Delete** button like any other booking. The creator, any administrator of the target namespace, and cluster administrators may delete it. System bookings are not shown under **My Bookings** unless you created them -- use the table's text filter with the namespace name to find them quickly.
+To delete a system booking, use the table's **Delete** button like any other booking. The creator, any administrator of the target namespace, and GPU Booking administrators may delete it. System bookings are not shown under **My Bookings** unless you created them -- use the table's text filter with the namespace name to find them quickly.
 
 ---
 
@@ -110,24 +111,26 @@ To delete a system booking, use the table's **Delete** button like any other boo
 
 ### Single Booking
 
-Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings.
+Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings, except GPUs in use outside Kueue (`external`).
 
 ### Delete All Old
 
-Click **Delete All Old** in the controls card to remove all bookings with a date before today. A confirmation modal appears before deletion proceeds. This is useful for cleaning up expired bookings without affecting today's or future bookings. Consumed bookings that are deleted will be repopulated on the next Kueue sync cycle if the workloads are still running.
+Click **Delete All Old** in the controls card to remove all bookings with a date before today. A confirmation modal appears before deletion proceeds. This is useful for cleaning up expired bookings without affecting today's or future bookings.
 
 ### Delete All
 
-Click **Delete All** in the controls card. A confirmation modal appears before deletion proceeds. After deletion, consumed bookings will be repopulated on the next Kueue sync cycle.
+Click **Delete All** in the controls card. A confirmation modal appears before deletion proceeds. After deletion, consumed bookings and GPUs in use outside Kueue will be repopulated on the next Kueue sync cycle.
 
 ---
 
 ## Reservation Sync Toggle
 
-The **Reservation Sync** switch in the controls card controls whether the server syncs Kueue LocalQueue usage and manages per-user ClusterQueues at runtime.
+The **Reservation Sync** switch in the controls card controls whether the server manages the reservation ClusterQueues at runtime.
 
-- **ON** -- the server polls LocalQueues, creates consumed bookings, and manages reservation ClusterQueues
-- **OFF** -- sync and reservation management are paused; existing bookings and ClusterQueues are not affected
+- **ON** -- the server creates, updates and cleans up reservation ClusterQueues
+- **OFF** -- reservation management is paused; existing bookings and ClusterQueues are not affected, and auto-bookings from Kueue are still synced
+
+The switch is ON again when the backend restarts.
 
 This is useful for maintenance windows or debugging without needing to redeploy.
 
@@ -147,7 +150,7 @@ With **Hide users** or **Hide namespaces**, the preemption banner also leaves ou
 
 - Users still see in full their own bookings, the bookings they created for a project, and what runs in their own namespace. Their own namespace is never hidden from them.
 - Project administrators do not see their colleagues' bookings of the project in full.
-- Administrators, and this page, are not affected.
+- Users with the `gpu-booking-admin` role, and this page, are not affected.
 - The settings are stored in the database.
 - Descriptions are free text: hide them too if users write names in them.
 

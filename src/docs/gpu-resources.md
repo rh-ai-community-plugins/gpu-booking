@@ -14,7 +14,7 @@ The booking app automatically discovers GPU resources from the cluster by queryi
 - **Kueue ResourceFlavor names** for reservation quota management
 - **Total CPU and memory** from GPU node allocatable capacity
 
-The configuration updates automatically every 5 minutes. Administrators can also trigger an immediate re-discovery from the [Admin Dashboard](admin) using the **Discover GPUs** button.
+The configuration updates automatically every 10 minutes by default (reload the page to see changes). Administrators can also trigger an immediate re-discovery from the [Admin Dashboard](admin) using the **Discover GPUs** button.
 
 ---
 
@@ -32,6 +32,12 @@ Common resource types include:
 | **Small MIG** | `nvidia.com/mig-1g.10gb` | Notebooks, small experiments, development |
 
 ![images/gpu-resources.png](images/gpu-resources.png)
+
+### Several GPU models
+
+When the cluster has several GPU models, each model is a separate type with its own units, named after the model (e.g. `NVIDIA L40S Full GPU`, `NVIDIA A100 MIG 1g.10gb`). A booking reserves GPUs of that model only.
+
+Workloads still request `nvidia.com/gpu`, not a model. If you booked two models, Kueue picks between them unless the workload sets a `nvidia.com/gpu.product` node selector.
 
 ---
 
@@ -89,13 +95,13 @@ Each booking reservation translates into Kueue ClusterQueue resources in the Ope
 
 - A **ClusterQueue** is created with your reserved GPU quota (plus proportional CPU and memory)
 - A **LocalQueue** in your namespace points to your ClusterQueue
-- **HardwareProfile(s)** are created for each GPU resource type you reserved
+- **HardwareProfile(s)** named `reserved-...` let you pick the reservation in the dashboard (one per model and type you booked; with a single GPU model, one per GPU type, with a maximum of 0 for those you did not book)
 
 Your workloads submitted to the `reserved` LocalQueue are protected from preemption by unreserved workloads.
 
 ### Reservation expiry
 
-Reservations use the `gpubooking.openshift.io/until` label with a UTC timestamp derived from the latest `end_hour` across your bookings for the day. Full day bookings expire at midnight UTC (00:00 next day). Hourly bookings expire at their specified end hour.
+Reservations use the `gpubooking.openshift.io/until` label with a timestamp derived from the latest end among the active bookings for the namespace. Full day bookings expire at midnight at the end of the day, hourly bookings at their end hour, both in the timezone of the user who booked.
 
 ---
 

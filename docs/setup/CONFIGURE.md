@@ -23,6 +23,7 @@ listing every GPU flavor. Remove the label to take the queue over.
 > queue without it, so the plugin leaves it alone and logs the flavors it lacks. Either label it
 > (`oc label clusterqueue unreserved gpubooking.openshift.io/managed=baseline`) or add the
 > flavors yourself ([step 2](#2-create-the-unreserved-clusterqueue)).
+
 A ValidatingAdmissionPolicy (`bff.namespaceGuard.enabled`, on by default) restricts the
 backend to adding the two labels to namespaces.
 
@@ -201,8 +202,8 @@ books for it) share one ClusterQueue named after it.
 
 The selector lists the projects labeled `opendatahub.io/dashboard=true` that the user can see
 (it lists them with the user's own token, so no extra backend RBAC is involved). With
-`userNamespaces.provision=true` the plugin adds the Kueue label and the `default` LocalQueue at
-the first booking. To prepare a namespace yourself:
+`userNamespaces.provision=true` the plugin adds the Kueue label and the `default` LocalQueue when
+the first reservation starts. To prepare a namespace yourself:
 
 ```bash
 NS=shared-models

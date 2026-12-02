@@ -30,7 +30,9 @@ without a valid token get `401`.
 > **Note:** the middleware does not check a `use` verb — any authenticated dashboard user can
 > view the calendar and create bookings. Access to the plugin's *route* is governed by the
 > dashboard's `allowedGroups` configuration; the admin verb only gates privileged operations
-> (admin dashboard, system bookings, deleting other users' bookings).
+> (admin dashboard, system bookings for any namespace, deleting any booking). Administrators
+> of a namespace (users who can create RoleBindings in it) can book for it and cancel its bookings
+> without it.
 
 ## Backend ServiceAccount permissions
 
@@ -42,9 +44,9 @@ The Helm chart creates a `gpu-booking-bff` ClusterRole + ClusterRoleBinding
 | `authentication.k8s.io` | `tokenreviews` | `create` | Verify user Bearer tokens |
 | `authorization.k8s.io` | `subjectaccessreviews` | `create` | Determine admin users, the projects a user administers, and whether they may create projects |
 | `kueue.x-k8s.io` | `clusterqueues` | `get, list, create, patch, delete` | Reservation queues + shared pool |
-| `kueue.x-k8s.io` | `localqueues` | `get, list, create, patch, delete` | `reserved` LocalQueue per namespace |
+| `kueue.x-k8s.io` | `localqueues` | `get, list, create, patch, delete` | `reserved` and `default` LocalQueues per namespace; auto-bookings from live usage |
 | `kueue.x-k8s.io` | `cohorts` | `get, create, patch` | Shrink/restore the `unreserved` cohort |
-| `kueue.x-k8s.io` | `workloads` | `list` | Auto-bookings from live usage; preemption banner |
+| `kueue.x-k8s.io` | `workloads` | `list` | Preemption banner |
 | `kueue.x-k8s.io` | `resourceflavors` | `get, list, create` | Resolve the flavor used in quotas; create it if missing (`kueue.manageBaseline`) |
 | `infrastructure.opendatahub.io` | `hardwareprofiles` | `get, list, create, patch, delete` | `reserved-*` profiles for workbench launches |
 | `""` (core) | `nodes` | `list` | GPU/MIG discovery from node allocatable |
@@ -69,9 +71,9 @@ Notes:
   API objects, and GPU discovery needs to read all nodes. The chart cannot scope these to a
   namespace. The only namespaced objects the backend manages (LocalQueues, HardwareProfiles)
   are still reached through the ClusterRole for simplicity.
-- If you *must* restrict further, the HardwareProfile rules can be converted to a namespaced
-  `Role` in `redhat-ods-applications` (where dashboard-visible profiles live) plus per-user
-  namespace `Role`s — at the cost of more bindings to maintain.
+- If you *must* restrict further, the HardwareProfile rules can be converted to a `Role` in each
+  booked namespace (where the `reserved-*` profiles live) — at the cost of more bindings to
+  maintain.
 
 ## Granting users and admins access
 
@@ -95,7 +97,7 @@ Bind them to your OpenShift groups (the backend's SubjectAccessReview sees group
 from the TokenReview, so group bindings are the idiomatic path):
 
 ```bash
-# Admins: full admin dashboard, system bookings, delete-any
+# Admins: full admin dashboard, system bookings for any namespace, delete-any
 oc create clusterrolebinding gpu-booking-admins \
   --clusterrole=gpu-booking-admin \
   --group=<gpu-admins-group>

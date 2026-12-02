@@ -20,10 +20,10 @@ A background sync process polls all LocalQueues in the cluster and automatically
 
 ### How it works
 
-1. The sync process checks all LocalQueues every 60 seconds (configurable)
-2. For queues with active workloads, it reads the `flavorUsage` to determine GPU resource counts
+1. The sync process checks all LocalQueues every 30 seconds by default (configurable)
+2. For queues with active workloads, it reads the GPU quota they hold to determine GPU resource counts
 3. It creates bookings for each GPU resource type in use
-4. Bookings cover from today through the rest of the current week (or a configurable number of days ahead)
+4. Bookings cover today and the next 7 days by default (configurable)
 
 ### Identifying consumed bookings
 
@@ -69,9 +69,9 @@ Reserved bookings **always take priority** over consumed bookings:
 - If you reserve a slot that has a consumed auto-booking, the consumed booking is automatically evicted
 - Your reserved booking proceeds and a Kueue reservation is created for your quota
 - The displaced workload may be preempted by Kueue to free up the resource
-- Only reserved-vs-reserved conflicts return a `slot_taken` error
+- Only units that are reserved or in use outside Kueue are refused
 
-This means you can always guarantee access to a GPU resource by making a reservation, even if the resource is currently in use.
+This means you can always guarantee access to a GPU resource by making a reservation, even if a Kueue workload is currently using it.
 
 <div class="alert alert-warning">
   <strong>Impact on running workloads</strong>
@@ -86,8 +86,8 @@ This means you can always guarantee access to a GPU resource by making a reserva
 
 - Auto-bookings have `source: "consumed"` (user bookings have `source: "reserved"`)
 - Each auto-booking has a deterministic ID: `kueue_{namespace}_{type}_s{slot}_{date}`, the type with `/` written `~` (`external_...` for GPUs in use outside Kueue; earlier releases used `kueue-...`)
-- Bookings are created for today through the end of the current week
-- On Sunday, bookings extend through the following Sunday
+- Bookings are created for today and the next `kueue.bookingDays` days (chart value, default 7)
+- With `kueue.bookingDays` set to 0, they are created through the end of the current week; on Sunday, through the following Sunday
 
 ### Reconciliation
 
@@ -100,7 +100,7 @@ Each sync cycle:
 
 ### Cancellation rules
 
-- Normal users **cannot cancel** consumed auto-bookings (returns `consumed_booking` error)
+- Consumed auto-bookings **cannot be cancelled** from the booking page (returns `consumed_booking` error)
 - Nobody can cancel or override external auto-bookings (returns `external_booking`); they go when the pods stop
 - Users can **override** consumed bookings with the Override button, which opens the booking dialog and replaces the auto-booking with a reserved one
 - Administrators can delete any booking except external ones (refused with `external_booking`); bulk admin deletes remove them too, and the next sync recreates them
@@ -120,7 +120,7 @@ User reservations follow the `user-<username>` namespace model. All active booki
 
 ## Preempted Workloads
 
-When a reserved booking displaces a consumed booking, Kueue may preempt the affected workload. The booking page shows a collapsible **preempted workloads** banner between the GPU Usage Overview and the calendar whenever preemptions are active.
+When a reserved booking displaces a consumed booking, Kueue may preempt the affected workload. The booking page shows a collapsible **preempted workloads** banner between the GPU Usage Overview and the calendar whenever workloads are preempted or wait for quota.
 
 ### What the banner shows
 
@@ -128,11 +128,13 @@ The banner displays a warning icon with a count (e.g. "2 preempted workloads"). 
 
 | Field | Description |
 |-------|-------------|
-| **Reason** | The preemption reason label (e.g. `Preempted`, `InClusterQueue`) |
-| **Owner** | The user whose workload was preempted (resolved from namespace labels) |
+| **Reason** | The preemption reason label (e.g. `Preempted`, `InClusterQueue`, `Pending`) |
+| **Owner** | The user whose workload was preempted (resolved from the namespace, as for auto-bookings) |
 | **Namespace/Name** | The Kubernetes namespace and Workload object name |
 | **Message** | The full preemption message from Kueue, including the UID of the workload that triggered the preemption |
 | **Timestamp** | When the preemption occurred |
+
+An administrator can hide some of these (see **Privacy** in [Admin Dashboard](admin)).
 
 ### How preemption conditions work
 
@@ -140,6 +142,8 @@ Kueue adds two conditions to a preempted Workload's `.status.conditions`:
 
 - **Evicted** (reason: `Preempted`) -- indicates the workload was evicted due to preemption
 - **Preempted** (reason: `InClusterQueue`) -- provides details about why the preemption occurred
+
+The banner also lists workloads whose **QuotaReserved** condition is false with reason `Pending`: they wait for quota.
 
 The banner polls for preempted workloads every 30 seconds and hides automatically when there are none.
 
@@ -156,6 +160,6 @@ A preempted workload is re-queued by Kueue and will resume when resources become
 ## Next Steps
 
 - [Making Bookings](making-bookings) -- how to override consumed bookings
-- [Slot Types & Conflicts](slots-and-conflicts) -- booking conflict rules
+- [Slots & Conflicts](slots-and-conflicts) -- booking conflict rules
 - [Kueue & Quota Model](kueue-quota-model) -- the cluster-side model behind auto-bookings (admins)
 - [FAQ](faq) -- common questions

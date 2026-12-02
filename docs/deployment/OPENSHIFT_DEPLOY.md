@@ -100,7 +100,7 @@ oc create clusterrolebinding gpu-booking-users \
 ```
 
 Admins get the Admin Dashboard, system bookings for any namespace, and can delete any booking.
-Without an admin binding, nobody can open the Admin Dashboard. Optional extras (read-only Kueue
+Without an admin binding, only cluster admins can use the Admin Dashboard. Optional extras (read-only Kueue
 visibility for users, a guardrail against manual queue edits): [RBAC & Access Control](../setup/RBAC.md).
 
 ## 4. Verify
@@ -113,7 +113,7 @@ oc set env deployment/rhods-dashboard -n redhat-ods-applications --list \
   | sed -n 's/^MODULE_FEDERATION_CONFIG=//p' | head -1 | jq -r '.[].name'   # lists gpuBooking
 ```
 
-Open the dashboard: **GPU Booking** appears in the sidebar.
+Open the dashboard: **GPU Booking** appears in the sidebar, under **Community plugins**.
 
 ## 5. Kueue and user namespaces
 
@@ -157,7 +157,9 @@ oc delete namespace cp-gpu-booking
 
 Kueue objects created for active bookings (one ClusterQueue per booked namespace, `reserved`
 LocalQueues, `reserved-*` HardwareProfiles) are not removed by the uninstall. List them with
-`oc get clusterqueues -l gpubooking.openshift.io/until`.
+`oc get clusterqueues -l gpubooking.openshift.io/until`. Nor are the `unreserved` Cohort and the
+ResourceFlavors and `unreserved` ClusterQueue the plugin created (label
+`gpubooking.openshift.io/managed`).
 
 ---
 
@@ -165,7 +167,7 @@ LocalQueues, `reserved-*` HardwareProfiles) are not removed by the uninstall. Li
 
 What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 
-- `gpu-booking` Deployment + Service: the frontend (`remoteEntry.js`) on Nginx, port 8080
+- `gpu-booking` Deployment, Service and ServiceAccount: the frontend (`remoteEntry.js`) on Nginx, port 8080
 - `gpu-booking-bff` Deployment + Service: the Go backend, port 3000
 - `gpu-booking-bff` ServiceAccount, ClusterRole and ClusterRoleBinding: the backend's
   permissions ([details](../setup/RBAC.md#backend-serviceaccount-permissions))
@@ -218,7 +220,7 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `bookingWindowDays` | `30` | How far ahead users can book |
 | `kueue.syncEnabled` | `true` | Sync Kueue usage into the booking grid |
 | `kueue.syncIntervalSeconds` | `30` | Kueue sync interval (seconds) |
-| `kueue.bookingDays` | `7` | Days of Kueue workload history to sync |
+| `kueue.bookingDays` | `7` | Days ahead, after today, that Kueue auto-bookings cover; `0`: through the coming Sunday |
 | `gpuDiscovery.enabled` | `true` | Auto-discover GPU nodes/MIG slices (disable to use the static `gpuConfig`; the admin page's Discover button is then refused) |
 | `gpuDiscovery.intervalSeconds` | `600` | Discovery re-scan interval (seconds) |
 | `kueue.manageBaseline` | `true` | Create the GPU ResourceFlavor and `unreserved` ClusterQueue when missing |

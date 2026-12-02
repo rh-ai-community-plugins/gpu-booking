@@ -19,13 +19,13 @@ All GPU quota lives in a single Cohort named `unreserved`. The design has two ru
 1. **The cohort initially owns all resources.** Every unreserved workload *borrows* — its
    ClusterQueue has `nominalQuota: 0` and pulls from the cohort.
 2. **A reservation carves quota out of the cohort.** When a user books, the cohort's quota is
-   reduced by exactly the reserved amount, and a per-user ClusterQueue is created with that
+   reduced by exactly the reserved amount, and a ClusterQueue for the booked namespace is created with that
    quota as protected `nominalQuota`.
 
 ```
 Cohort: unreserved                      ← owns the whole pool, shrinks as users reserve
 ├── ClusterQueue: unreserved            (nominalQuota: 0 — borrows everything)
-├── ClusterQueue: unreserved-priority   (borrows, may preempt other borrowers)
+├── ClusterQueue: unreserved-priority   (optional, not created by the plugin)
 ├── ClusterQueue: user-alice            (nominalQuota: her reservation — protected)
 └── ClusterQueue: user-bob              (nominalQuota: his reservation — protected)
 ```
@@ -36,7 +36,7 @@ Cohort: unreserved                      ← owns the whole pool, shrinks as user
   nobody has reserved.
 - **Reclaiming** is *"I need my quota back"* — a reserved workload evicts borrowers.
 
-User ClusterQueues are configured with `reclaimWithinCohort: Any` and
+Reservation ClusterQueues are configured with `reclaimWithinCohort: Any` and
 `borrowWithinCohort: Never`: they can preempt **any** borrowing workload to reclaim their quota,
 but never borrow from the cohort themselves. This guarantees a reservation is honoured exactly,
 while unreserved workloads still enjoy the idle pool. Unreserved workloads are not lost when
@@ -198,8 +198,8 @@ spec:
 Paired with a WorkloadPriorityClass:
 
 ```yaml
-apiVersion: scheduling.k8s.io/v1
-kind: PriorityClass
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: WorkloadPriorityClass
 metadata:
   name: high-priority
 value: 10000
@@ -213,15 +213,14 @@ LocalQueues are the namespace-scoped entry point workloads submit to. A typical 
 
 | LocalQueue | ClusterQueue | Purpose |
 |---|---|---|
-| `unreserved` | `unreserved` | Best-effort work, borrows idle capacity |
-| `default` | `default` | CPU-only work (optional) |
+| `default` | `unreserved` | Best-effort work, borrows idle capacity (created by the plugin with `userNamespaces.provision`) |
 | `reserved` | `<namespace>` (e.g. `user-alice`, `team-x`) | Created by the plugin for a booking |
 
 ```yaml
 apiVersion: kueue.x-k8s.io/v1beta1
 kind: LocalQueue
 metadata:
-  name: unreserved
+  name: default
   namespace: user-alice
 spec:
   clusterQueue: unreserved
@@ -255,14 +254,14 @@ spec:
   scheduling:
     type: Queue
     kueue:
-      localQueueName: unreserved
+      localQueueName: default
 ```
 
 ---
 
 ## What the plugin creates for a booking
 
-When a reservation becomes active (today's date within the booking window), the reservation sync
+When a reservation becomes active (its date and hours have started), the reservation sync
 applies three objects. For a user `alice` booking 2 full GPUs for the day:
 
 **1. ClusterQueue `user-alice`** (namespace `user-alice`):
@@ -274,6 +273,7 @@ metadata:
   name: user-alice
   labels:
     gpubooking.openshift.io/until: "1764729600"   # booking end, unix seconds — drives expiry
+    gpubooking.openshift.io/namespace: user-alice
 spec:
   cohort: unreserved
   namespaceSelector:
@@ -300,9 +300,10 @@ spec:
               nominalQuota: "760Gi"
 ```
 
-CPU/memory follow the GPU config's *share* model: each resource type has a `gpuEquivalent`
-share (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU), and the quota is `share × totalCPU/memory`,
-with floors of 2 CPU / 8Gi.
+CPU/memory follow the GPU config's *share* model: each resource type has a `share`, its
+GPU equivalent (e.g. a MIG `1g.18gb` slice ≈ 0.125 GPU) over the total of its flavor, and the quota
+is `units × share × CPU/memory of the flavor's nodes`. Each GPU type of a booked flavor adds at
+least 2 CPU / 8Gi, booked or not.
 
 **Several GPU models:** the queue still has one resource group, with one `flavors[]` entry per
 model **the namespace booked** (and whose flavor exists); each entry lists every covered
@@ -318,8 +319,8 @@ The user's namespace is created at their first booking when
 
 **2. LocalQueue `reserved`** in `user-alice`, pointing at `user-alice`.
 
-**3. HardwareProfile `reserved-gpu`** (one per reserved resource type; with several GPU models,
-one per booked model, e.g. `reserved-nvidia-l40s-gpu`) in `user-alice`, with
+**3. HardwareProfile `reserved-gpu`** (one per GPU type, with a maximum of 0 for those not booked;
+with several GPU models, one per booked type, e.g. `reserved-nvidia-l40s-gpu`) in `user-alice`, with
 `scheduling.kueue.localQueueName: reserved` — this is the profile users pick in the workbench
 launcher to land on their protected quota. Its CPU/memory caps are the namespace's quota on
 that model's flavor. Profiles no longer applied (a model no longer booked, or `reserved-gpu`
@@ -361,8 +362,8 @@ removed like expired reservations.
 
 ### Expiry and cleanup
 
-Every plugin-created object carries a `gpubooking.openshift.io/until` label (unix timestamp of the last
-booked slot). A cleaner loop every 2 minutes:
+Every reservation object carries a `gpubooking.openshift.io/until` label (unix timestamp of the
+latest end among the namespace's active bookings). A cleaner loop every 2 minutes:
 
 1. Drops reservations whose active window has passed and recomputes the `unreserved` Cohort with
    the freed quota
@@ -394,8 +395,9 @@ Two supported operating models:
 
 The two compose: many deployments manage the *baseline* (flavor, `unreserved` cohort and
 queues, `default` profiles) in Git while letting the plugin own the per-reservation objects —
-the plugin only touches the ClusterQueues it labels (`gpubooking.openshift.io/until`) and the
-`reserved*` LocalQueues and HardwareProfiles. If you use
+the plugin only touches the ClusterQueues it labels (`gpubooking.openshift.io/until`), the
+`reserved*` LocalQueues and HardwareProfiles, the `unreserved` Cohort's quota and, with
+`userNamespaces.provision`, the labels and `default` LocalQueue of the namespaces it books into. If you use
 ArgoCD over the shared objects, add an `ignoreDifferences` on `/spec/resourceGroups` for
 `ClusterQueue`/`Cohort` so syncs don't revert the quota the plugin subtracts for reservations,
 and set `kueue.manageBaseline=false` so the plugin does not create the flavor and `unreserved`

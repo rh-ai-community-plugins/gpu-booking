@@ -32,7 +32,8 @@ ResourceFlavor and the shared `unreserved` ClusterQueue if they are missing, cre
 `default` LocalQueue it needs. If users cannot create projects on your cluster, or you manage
 Kueue with GitOps, see [Configure GPU queues and user namespaces](docs/setup/CONFIGURE.md).
 
-**5. Use it.** Reload the dashboard after about two minutes: **GPU Booking** is in the sidebar.
+**5. Use it.** Reload the dashboard after about two minutes: **GPU Booking** is in the sidebar,
+under **Community plugins**.
 Book a GPU as `alice`, then check that `oc get clusterqueue user-alice` exists. Troubleshooting
 and the full checks: [Configure, step 6](docs/setup/CONFIGURE.md#6-verify).
 
