@@ -9,6 +9,8 @@ export interface GPUResource {
   count: number;
   share: number;
   gpuEquivalent: number;
+  /** GPU memory of one unit in GB (absent from old backends, static configs without it, and before GPU feature discovery labels the node). */
+  memoryGB?: number;
 }
 
 export interface Booking {
@@ -35,8 +37,34 @@ export function isSystemBooking(b: Booking): boolean {
 /** Source of the rows the backend writes for GPUs held by pods Kueue does not manage. */
 export const EXTERNAL_SOURCE = 'external';
 
-export const EXTERNAL_TITLE =
-  'A pod not managed by Kueue holds this GPU. It cannot be booked until the pod stops.';
+/** Display names of the booking sources (the API and database keep the raw values). */
+export const SOURCE_LABELS: Record<string, string> = {
+  reserved: 'Reserved',
+  consumed: 'Consumed',
+  [EXTERNAL_SOURCE]: 'Outside Kueue',
+};
+
+export const sourceLabel = (source: string): string => SOURCE_LABELS[source] ?? source;
+
+/** One-line explanations of the booking sources and the Free state (tooltips, popovers; same wording as the help pages). */
+export const SOURCE_HELP: Record<string, string> = {
+  reserved: 'Booked by a user or an admin.',
+  consumed: 'In use by a running Kueue workload. It can be overridden.',
+  [EXTERNAL_SOURCE]: 'In use by a pod Kueue does not manage. It cannot be booked until the pod stops.',
+  free: 'Neither booked nor in use. It can be booked.',
+};
+
+export const OVERRIDE_HELP = 'Book this unit over the auto-booking. The running workload may be preempted.';
+export const CONSUMED_MARKER_HELP = "Automatic booking created from a Kueue workload's GPU usage.";
+
+/** Explains the GPU memory shown next to a resource: MIG slices (resource key contains "/mig-") differ from full GPUs. */
+export const gpuMemoryHelp = (r: Pick<GPUResource, 'type' | 'resource'>): string =>
+  (r.resource ?? r.type).includes('/mig-')
+    ? 'Memory of this MIG slice.'
+    : 'GPU memory reported by the NVIDIA driver (usable memory, slightly below the nominal size).';
+
+/** Tooltip of one GPU cell held outside Kueue: same text as the source explanation. */
+export const EXTERNAL_TITLE = SOURCE_HELP[EXTERNAL_SOURCE];
 
 /** A unit that cannot be booked: reserved, or in use outside Kueue. Consumed units can be overridden. */
 export function blocksBooking(b: Pick<Booking, 'source'>): boolean {
@@ -63,6 +91,17 @@ export function maxAvailable(
     min = Math.min(min, resource.count - blocked);
   }
   return Math.max(0, min);
+}
+
+/** "48 GB", or "" when the memory is unknown. */
+export function formatGpuMemory(r: Pick<GPUResource, 'memoryGB'>): string {
+  return r.memoryGB && r.memoryGB > 0 ? `${r.memoryGB} GB` : '';
+}
+
+/** Text of a GPU type toggle: "L40S · 45 GB (4 units)". */
+export function gpuToggleText(r: Pick<GPUResource, 'name' | 'count' | 'memoryGB'>): string {
+  const mem = formatGpuMemory(r);
+  return `${r.name}${mem ? ` · ${mem}` : ''} (${r.count} unit${r.count !== 1 ? 's' : ''})`;
 }
 
 export const FALLBACK_GPU_RESOURCES: GPUResource[] = [

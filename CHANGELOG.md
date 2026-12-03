@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+### Added
+
+- The GPU memory of each resource shows next to its name in the admin page's GPU type toggles,
+  the booking dialog, the booking page's GPU type toggles and the usage panel (e.g. "45 GB").
+  Full GPUs take it from the `nvidia.com/gpu.memory` node label, MIG slices from the profile name;
+  `GET /api/config` returns it as `memoryGB`, left out when unknown. Static configs need the new
+  optional chart value `gpuConfig.resources[].memoryGB` (whole number) to show it (#13).
+- Short explanations in place: a help popover on the admin Source column, tooltips on the usage
+  legend, the calendar's Override button and consumed marker, and the GPU memory (#14).
+
+### Changed
+
+- The admin table's Source column now reads Reserved, Consumed or Outside Kueue, like the filter
+  buttons and the usage legend, instead of the raw API value `external` (#12).
+
+### Fixed
+
+- MIG profiles with a suffix, such as the media-extensions `1g.10gb+me` or any `+me.all` variant
+  (advertised as `nvidia.com/mig-1g.10gb.me`), are now discovered with their memory instead of
+  being dropped. MIG profiles that share a memory size (3g.20gb and 4g.20gb) no longer share one
+  `reserved-...` HardwareProfile: they get `reserved-mig-<N>g-<M>gb[-<suffix>]`, while names that
+  were already unambiguous (`reserved-mig-<M>gb`) stay the same. A workbench that used a renamed
+  reservation profile (the formerly shared `reserved-mig-<M>gb`) must pick the new one after the
+  upgrade. The old profile is removed on the next reservation sync (#18).
+- The admin page's resource filter is now a row of toggle buttons like the booking page's GPU
+  type toggles: reachable and switchable from the keyboard, with their state announced, and
+  several resources can be selected without Ctrl/Cmd+click. Nothing selected still shows all
+  resources (#16).
+- A calendar cell for a GPU in use outside Kueue now explains itself in a tooltip on its
+  "in use outside Kueue" label, reachable from the keyboard, instead of a mouse-only native
+  title; the namespace is included unless the privacy settings hide it (#17).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added
@@ -179,6 +213,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: GPU booking plugin for the RHOAI Dashboard (Module Federation
   frontend), Go backend with SQLite persistence and Kueue integration, and Helm chart.
 
-[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.1.0

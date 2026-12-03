@@ -25,7 +25,7 @@ If one of these fails, install the missing piece first: [Cluster Prerequisites](
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.2.0 \
+  --version 0.2.1 \
   --namespace cp-gpu-booking \
   --create-namespace
 ```
@@ -127,7 +127,7 @@ projects on your cluster, if you manage Kueue with GitOps, or to verify a first 
 
 ```bash
 helm upgrade gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.2.0 --namespace cp-gpu-booking
+  --version 0.2.1 --namespace cp-gpu-booking
 ```
 
 Bookings are kept (they live on the PVC). See [CHANGELOG.md](../../CHANGELOG.md) for changes
@@ -229,6 +229,7 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
 | `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off, for resources without their own `flavor` |
 | `gpuConfig.resources[].type` | `<flavor>/<resource>` | Booking key. Keep the `type` of an existing install (e.g. `nvidia.com/gpu`) so its bookings stay valid; omit it for new resources. Keys must be unique |
+| `gpuConfig.resources[].memoryGB` | none | Optional GPU memory of one unit, as a whole number of GB, shown next to the resource name. Discovery fills it by itself |
 | `gpuConfig.resources[].resource` | the resource's `type` | Kubernetes resource, e.g. `nvidia.com/gpu` |
 | `gpuConfig.resources[].flavor` | `gpuConfig.flavorName` | ResourceFlavor of this GPU model (one per model). `share` is per flavor; `totalCpu`/`totalMemory` are split evenly between flavors |
 

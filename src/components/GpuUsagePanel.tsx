@@ -9,6 +9,10 @@ import {
   RESERVED_COLOR,
   EXTERNAL_COLOR,
   EXTERNAL_SOURCE,
+  sourceLabel,
+  formatGpuMemory,
+  gpuMemoryHelp,
+  SOURCE_HELP,
 } from '../utils/constants';
 import './styles.css';
 
@@ -32,9 +36,9 @@ const STATE_ON_COLOR: Record<string, string> = {
 };
 
 const STATE_LABEL: Record<string, string> = {
-  reserved: 'booked',
-  [EXTERNAL_SOURCE]: 'in use (outside Kueue)',
-  consumed: 'in use (Kueue)',
+  reserved: 'reserved',
+  [EXTERNAL_SOURCE]: 'outside Kueue',
+  consumed: 'consumed (Kueue)',
 };
 
 // The bookings that decide a unit's state: reserved ones, else those outside Kueue, else
@@ -119,16 +123,23 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
             </div>
           </div>
           <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-            <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> Consumed</span>
-            <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> Outside Kueue</span>
-            <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> Reserved</span>
-            <span><span style={{ color: FREE_COLOR }}>&#9679;</span> Free</span>
+            {[
+              ['consumed', CONSUMED_COLOR, sourceLabel('consumed')],
+              [EXTERNAL_SOURCE, EXTERNAL_COLOR, sourceLabel(EXTERNAL_SOURCE)],
+              ['reserved', RESERVED_COLOR, sourceLabel('reserved')],
+              ['free', FREE_COLOR, 'Free'],
+            ].map(([key, color, label]) => (
+              <Tooltip key={key} content={SOURCE_HELP[key]}>
+                <span tabIndex={0}><span aria-hidden="true" style={{ color }}>&#9679;</span> {label}</span>
+              </Tooltip>
+            ))}
           </div>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {usageData.map((usage) => {
             const { resource, totalSlots } = usage;
+            const mem = formatGpuMemory(resource);
             return (
               <div key={resource.type}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -144,6 +155,14 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                     />
                     <span style={{ fontSize: '14px', fontWeight: 600 }}>{resource.name}</span>
                     <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
+                      {mem && (
+                        <>
+                          <Tooltip content={gpuMemoryHelp(resource)}>
+                            <span tabIndex={0}><span aria-hidden="true">· </span>{mem}</span>
+                          </Tooltip>
+                          <span aria-hidden="true"> · </span>
+                        </>
+                      )}
                       {resource.count} units
                     </span>
                   </div>

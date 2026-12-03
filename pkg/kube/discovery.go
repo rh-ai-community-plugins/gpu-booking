@@ -576,7 +576,29 @@ func getNodeLabel(n discoveredNode, key string) (string, bool) {
 	}
 }
 
-var migResourceRegex = regexp.MustCompile(`^nvidia\.com/mig-(\d+g)\.(\d+)gb$`)
+// migResourceRegex matches the MIG resources the NVIDIA device plugin
+// advertises: "nvidia.com/mig-<N>g.<M>gb" plus an optional attribute suffix.
+// The plugin builds the name from the profile ("1g.10gb+me", "1g.10gb-me") and
+// replaces only "+" with "." (k8s-device-plugin internal/rm/rm.go,
+// strings.ReplaceAll("mig-"+p.String(), "+", ".")), so "+me" becomes ".me"
+// and a negative attribute keeps its "-". Groups: 1 = "<N>g", 2 = GB,
+// 3 = separator, 4 = attribute.
+var migResourceRegex = regexp.MustCompile(`^nvidia\.com/mig-(\d+g)\.(\d+)gb(?:([.-])([a-z0-9]+(?:\.[a-z0-9]+)*))?$`)
+
+// migProfileName shows a MIG resource as its NVIDIA profile: "1g.10gb",
+// "1g.10gb+me", "1g.10gb-me".
+func migProfileName(m []string) string {
+	suffix := ""
+	if m[4] != "" {
+		suffix = m[4]
+		if m[3] == "." {
+			suffix = "+" + suffix
+		} else {
+			suffix = "-" + suffix
+		}
+	}
+	return m[1] + "." + m[2] + "gb" + suffix
+}
 
 func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct string) []database.GPUResourceSpec {
 	type resInfo struct {
@@ -606,6 +628,8 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 				} else {
 					migResources[key] = &resInfo{count: count, memoryGB: memGB}
 				}
+			} else if strings.HasPrefix(key, "nvidia.com/mig-") {
+				warnOnce("gpu discovery: MIG resource with an unrecognised name is left out", "resource", key)
 			}
 		}
 	}
@@ -625,6 +649,7 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 			Resource:      "nvidia.com/gpu",
 			Count:         totalFullGPU,
 			GPUEquivalent: 1.0,
+			MemoryGB:      int(math.Round(float64(fullGPUMemoryMiB) / 1024.0)),
 		})
 	}
 
@@ -647,15 +672,15 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 
 	for _, key := range migKeys {
 		info := migResources[key]
-		parts := strings.TrimPrefix(key, "nvidia.com/")
 		gpuEquiv := float64(info.memoryGB) / fullMemGB
 
 		specs = append(specs, database.GPUResourceSpec{
-			Name:          "MIG " + strings.TrimPrefix(parts, "mig-"),
+			Name:          "MIG " + migProfileName(migResourceRegex.FindStringSubmatch(key)),
 			Type:          key,
 			Resource:      key,
 			Count:         info.count,
 			GPUEquivalent: math.Round(gpuEquiv*1000) / 1000,
+			MemoryGB:      info.memoryGB,
 		})
 	}
 

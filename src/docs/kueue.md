@@ -31,15 +31,15 @@ Kueue auto-bookings are visually distinct in the booking grid:
 
 | Indicator | Meaning |
 |-----------|---------|
-| Lightning bolt label | This slot was auto-booked by Kueue (consumed) |
-| Amber **Override** button | Opens the booking dialog to replace it with your reserved booking |
+| Lightning bolt label | Automatic booking created from a Kueue workload's GPU usage (consumed) |
+| Amber **Override** button | Books this unit over the auto-booking, in the booking dialog. The running workload may be preempted |
 | Namespace/owner name | Shows which project is using the resource |
 
 The owner is resolved from the namespace's `gpubooking.openshift.io/owner` label, then its `openshift.io/requester` annotation (set by OpenShift on self-provisioned projects), falling back to the namespace name.
 
 ### GPUs in use outside Kueue
 
-Pods that Kueue does not manage (model servers, namespaces without `kueue.openshift.io/managed`, other teams' workloads) can hold GPUs too. Each sync lists the pods on the GPU nodes and, per namespace and GPU type, counts what they request beyond the namespace's Kueue usage. Those GPUs get **external** auto-bookings (`source: "external"`, ID `external_{namespace}_...`):
+Pods that Kueue does not manage (model servers, namespaces without `kueue.openshift.io/managed`, other teams' workloads) can hold GPUs too. Each sync lists the pods on the GPU nodes and, per namespace and GPU type, counts what they request beyond the namespace's Kueue usage. Those GPUs get auto-bookings shown as **Outside Kueue** (`source: "external"`, ID `external_{namespace}_...`):
 
 - Shown as **in use outside Kueue** with the namespace owner and the namespace; no Reserve, Override or Cancel button
 - **Not bookable**: they count against availability like reserved bookings, and booking requests skip them
@@ -101,9 +101,9 @@ Each sync cycle:
 ### Cancellation rules
 
 - Consumed auto-bookings **cannot be cancelled** from the booking page (returns `consumed_booking` error)
-- Nobody can cancel or override external auto-bookings (returns `external_booking`); they go when the pods stop
+- Nobody can cancel or override auto-bookings outside Kueue (returns `external_booking`); they go when the pods stop
 - Users can **override** consumed bookings with the Override button, which opens the booking dialog and replaces the auto-booking with a reserved one
-- Administrators can delete any booking except external ones (refused with `external_booking`); bulk admin deletes remove them too, and the next sync recreates them
+- Administrators can delete any booking except those outside Kueue (refused with `external_booking`); bulk admin deletes remove them too, and the next sync recreates them
 - If an admin deletes a consumed booking, it will be recreated on the next sync cycle if the workload is still active
 
 ### System reservations

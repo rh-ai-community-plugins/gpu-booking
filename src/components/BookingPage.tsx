@@ -27,6 +27,7 @@ import {
   Booking,
   todayStr,
   gpuModelSummary,
+  gpuToggleText,
   isCancellable,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
@@ -413,8 +414,7 @@ const BookingPage: React.FC = () => {
                   <ToggleGroupItem
                     key={r.type}
                     icon={<MicrochipIcon />}
-                    text={`${r.name} (${r.count} unit${r.count !== 1 ? 's' : ''})`}
-                    buttonId={`gpu-type-${r.type.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`}
+                    text={gpuToggleText(r)}
                     isSelected={selectedResources.includes(r.type)}
                     onChange={(_e, selected) => toggleResource(r.type, selected)}
                   />

@@ -16,7 +16,7 @@ A community plugin for the **Red Hat OpenShift AI (RHOAI) Dashboard** that provi
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.2.0 --namespace cp-gpu-booking --create-namespace
+  --version 0.2.1 --namespace cp-gpu-booking --create-namespace
 ```
 
 **2. Register the plugin with the dashboard.** Run the script in

@@ -18,6 +18,7 @@ import {
   HelperTextItem,
   Split,
   SplitItem,
+  Tooltip,
 } from '@patternfly/react-core';
 import { BookableNamespace, getNamespaces } from '../utils/api';
 import {
@@ -28,6 +29,8 @@ import {
   getDateRange,
   maxAvailable,
   getUtcOffsetHours,
+  formatGpuMemory,
+  gpuMemoryHelp,
 } from '../utils/constants';
 
 interface BookingModalProps {
@@ -342,6 +345,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
               const count = requested[r.type] || 0;
               const maxAvail = getMaxAvailable(r.type);
               const equiv = r.gpuEquivalent;
+              const mem = formatGpuMemory(r);
 
               return (
                 <div
@@ -358,7 +362,14 @@ const BookingModal: React.FC<BookingModalProps> = ({
                   }}
                 >
                   <div>
-                    <div style={{ fontSize: '14px', fontWeight: 500 }}>{r.name}</div>
+                    <div style={{ fontSize: '14px', fontWeight: 500 }}>
+                      {r.name}
+                      {mem && (
+                        <Tooltip content={gpuMemoryHelp(r)}>
+                          <span tabIndex={0} style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{' '}<span aria-hidden="true">· </span>{mem}</span>
+                        </Tooltip>
+                      )}
+                    </div>
                     <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                       {maxAvail} of {r.count} available
                       {equiv < 1 && ` \u00B7 ${equiv} GPU equiv each`}

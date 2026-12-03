@@ -50,7 +50,7 @@ import {
   AdminResponse,
   PrivacySettings,
 } from '../utils/api';
-import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking } from '../utils/constants';
+import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking, sourceLabel, SOURCE_HELP, EXTERNAL_SOURCE } from '../utils/constants';
 import ResourceSelector from './ResourceSelector';
 
 type SortKey = 'id' | 'user' | 'resource' | 'slotIndex' | 'date' | 'source' | 'createdAt';
@@ -82,7 +82,9 @@ const AdminPage: React.FC = () => {
   const [perPage, setPerPage] = React.useState(100);
 
   // Only pass a single resource to the server filter when exactly one is selected
-  const serverResource = selectedResources.length === 1 ? selectedResources[0] : '';
+  // A type that vanished from the config must stop filtering.
+  const effectiveResources = selectedResources.filter((t) => gpuResources.some((r) => r.type === t));
+  const serverResource = effectiveResources.length === 1 ? effectiveResources[0] : '';
   const serverSource = sourceFilter !== 'all' ? sourceFilter : '';
 
   const fetchData = React.useCallback(async () => {
@@ -100,7 +102,6 @@ const AdminPage: React.FC = () => {
       setData(result);
       if (result.config?.resources?.length > 0) {
         setGpuResources(result.config.resources);
-        setSelectedResources((prev) => prev.length === 0 ? result.config.resources.map((r) => r.type) : prev);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load admin data');
@@ -172,7 +173,7 @@ const AdminPage: React.FC = () => {
       const result = await adminTriggerDiscovery();
       if (result.resources?.length > 0) {
         setGpuResources(result.resources);
-        setSelectedResources(result.resources.map((r) => r.type));
+        setSelectedResources((prev) => prev.filter((t) => result.resources.some((r) => r.type === t)));
       }
       await fetchData();
     } catch (e) {
@@ -225,7 +226,7 @@ const AdminPage: React.FC = () => {
 
   // Client-side filter only for multi-resource selection (single resource is server-side)
   const filtered = bookings.filter((b) => {
-    if (selectedResources.length > 1 && !selectedResources.includes(b.resource)) return false;
+    if (effectiveResources.length > 1 && !effectiveResources.includes(b.resource)) return false;
     return true;
   });
 
@@ -346,7 +347,8 @@ const AdminPage: React.FC = () => {
           </Card>
 
           {/* Resource filter */}
-          <div style={{ marginBottom: '16px' }}>
+          <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)', marginRight: '4px' }}>GPU type:</span>
             <ResourceSelector
               resources={gpuResources}
               selectedResources={selectedResources}
@@ -365,7 +367,7 @@ const AdminPage: React.FC = () => {
                 onClick={() => { setSourceFilter(s); setPage(1); }}
                 style={undefined}
               >
-                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : s === 'consumed' ? 'Consumed' : 'Outside Kueue'}
+                {s === 'all' ? 'All' : sourceLabel(s)}
               </Button>
             ))}
           </div>
@@ -405,7 +407,21 @@ const AdminPage: React.FC = () => {
                 <Th sort={getSortParams('resource')}>Resource</Th>
                 <Th sort={getSortParams('slotIndex')}>Slot</Th>
                 <Th sort={getSortParams('date')}>Date</Th>
-                <Th sort={getSortParams('source')}>Source</Th>
+                <Th
+                  sort={getSortParams('source')}
+                  info={{
+                    ariaLabel: 'About the booking sources',
+                    popover: (
+                      <div>
+                        {['reserved', 'consumed', EXTERNAL_SOURCE].map((s) => (
+                          <div key={s}><strong>{sourceLabel(s)}</strong>: {SOURCE_HELP[s]}</div>
+                        ))}
+                      </div>
+                    ),
+                  }}
+                >
+                  Source
+                </Th>
                 <Th sort={getSortParams('createdAt')}>Created</Th>
                 <Th>Actions</Th>
               </Tr>
@@ -428,13 +444,13 @@ const AdminPage: React.FC = () => {
                   <Td>{b.slotIndex}</Td>
                   <Td>{b.date}</Td>
                   <Td>
-                    <Label color={b.source === 'consumed' ? 'green' : b.source === 'external' ? 'orange' : 'red'} isCompact>
-                      {b.source}
+                    <Label color={b.source === 'consumed' ? 'green' : b.source === EXTERNAL_SOURCE ? 'orange' : 'red'} isCompact>
+                      {sourceLabel(b.source)}
                     </Label>
                   </Td>
                   <Td style={{ fontSize: '12px' }}>{b.createdAt}</Td>
                   <Td>
-                    {b.source === 'external' ? null : confirmDeleteId === b.id ? (
+                    {b.source === EXTERNAL_SOURCE ? null : confirmDeleteId === b.id ? (
                       <Split hasGutter>
                         <SplitItem>
                           <Button variant="danger" size="sm" onClick={() => handleDelete(b.id)}>

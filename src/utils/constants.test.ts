@@ -7,12 +7,16 @@ import {
   getMonthStartOffset,
   getDateRange,
   formatHour,
+  formatGpuMemory,
+  gpuMemoryHelp,
+  gpuToggleText,
   getUtcOffsetHours,
   isPastDate,
   isCancellable,
   buildGpuEquivalentMap,
   totalGpuEquivalents,
   gpuModelSummary,
+  sourceLabel,
   getResourceColor,
   isSystemBooking,
   blocksBooking,
@@ -303,5 +307,40 @@ describe('isPastDate', () => {
 
   it('returns false for today', () => {
     expect(isPastDate(todayStr())).toBe(false);
+  });
+});
+
+describe('sourceLabel', () => {
+  it('maps sources to display names and falls back to the raw value', () => {
+    expect(sourceLabel('external')).toBe('Outside Kueue');
+    expect(sourceLabel('reserved')).toBe('Reserved');
+    expect(sourceLabel('consumed')).toBe('Consumed');
+    expect(sourceLabel('other')).toBe('other');
+  });
+});
+
+describe('formatGpuMemory', () => {
+  it('formats the memory in GB', () => {
+    expect(formatGpuMemory({ memoryGB: 48 })).toBe('48 GB');
+  });
+  it('is empty when unknown', () => {
+    expect(formatGpuMemory({})).toBe('');
+    expect(formatGpuMemory({ memoryGB: 0 })).toBe('');
+  });
+});
+
+describe('gpuMemoryHelp', () => {
+  it('tells MIG slices from full GPUs', () => {
+    expect(gpuMemoryHelp({ type: 'nvidia-a100/nvidia.com/mig-1g.10gb' })).toBe('Memory of this MIG slice.');
+    expect(gpuMemoryHelp({ type: 'nvidia-l40s/nvidia.com/gpu', resource: 'nvidia.com/gpu' })).toBe(
+      'GPU memory reported by the NVIDIA driver (usable memory, slightly below the nominal size).',
+    );
+  });
+});
+
+describe('gpuToggleText', () => {
+  it('joins name, memory and units', () => {
+    expect(gpuToggleText({ name: 'L40S', count: 4, memoryGB: 45 })).toBe('L40S · 45 GB (4 units)');
+    expect(gpuToggleText({ name: 'Old', count: 1 })).toBe('Old (1 unit)');
   });
 });

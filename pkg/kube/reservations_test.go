@@ -1141,3 +1141,44 @@ func TestDrainTimedOut(t *testing.T) {
 		}
 	}
 }
+
+func TestReservedProfileName_MIG(t *testing.T) {
+	spec := func(flavor, res string) database.GPUResourceSpec {
+		return database.GPUResourceSpec{Flavor: flavor, Resource: res, Type: res}
+	}
+	cfg := &database.GPUConfig{Resources: []database.GPUResourceSpec{
+		spec("a100", "nvidia.com/gpu"),
+		spec("a100", "nvidia.com/mig-3g.20gb"),
+		spec("a100", "nvidia.com/mig-4g.20gb"),
+		spec("a100", "nvidia.com/mig-1g.5gb"),
+		spec("a100", "nvidia.com/mig-1g.5gb.me"),
+		spec("a100", "nvidia.com/mig-1g.5gb-me"),
+		spec("a100", "nvidia.com/mig-1g.5gb.me.all"),
+		spec("h100", "nvidia.com/mig-3g.20gb"), // other flavor: no collision
+	}}
+	want := map[int]string{
+		0: "reserved-gpu",
+		1: "reserved-mig-3g-20gb",
+		2: "reserved-mig-4g-20gb",
+		3: "reserved-mig-5gb", // suffixed variants do not count
+		4: "reserved-mig-1g-5gb-me",
+		5: "reserved-mig-1g-5gb-no-me",
+		6: "reserved-mig-1g-5gb-me-all",
+		7: "reserved-mig-20gb", // unchanged name
+	}
+	seen := map[string]bool{}
+	for i, w := range want {
+		got := reservedProfileName(cfg, cfg.Resources[i], false)
+		if got != w {
+			t.Errorf("%s: got %q want %q", cfg.Resources[i].Resource, got, w)
+		}
+		if i != 7 && seen[got] {
+			t.Errorf("duplicate name %q", got)
+		}
+		seen[got] = true
+	}
+	lone := &database.GPUConfig{Resources: []database.GPUResourceSpec{spec("a100", "nvidia.com/mig-3g.40gb")}}
+	if got := reservedProfileName(lone, lone.Resources[0], true); got != "reserved-a100-mig-40gb" {
+		t.Errorf("got %q", got)
+	}
+}

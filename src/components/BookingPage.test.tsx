@@ -49,6 +49,21 @@ const openEdit = async () => {
 };
 
 describe('BookingPage', () => {
+  it('shows the GPU memory in the type toggle, and nothing when unknown', async () => {
+    vi.mocked(api.getConfig).mockResolvedValue({
+      resources: [
+        { type: 'a', name: 'L40S Full GPU', count: 2, gpuEquivalent: 1, memoryGB: 45 },
+        { type: 'b', name: 'Legacy GPU', count: 1, gpuEquivalent: 1 },
+      ] as never,
+      bookingWindowDays: 30,
+      totalCpu: 0,
+      totalMemory: 0,
+    });
+    render(<MemoryRouter><BookingPage /></MemoryRouter>);
+    expect(await screen.findByText('L40S Full GPU \u00B7 45 GB (2 units)')).toBeTruthy();
+    expect(screen.getByText('Legacy GPU (1 unit)')).toBeTruthy();
+  });
+
   it('edits with one request and keeps the dialog open when it is refused', async () => {
     vi.mocked(api.createBulkBooking).mockRejectedValue(new Error('no_slots_available'));
     await openEdit();

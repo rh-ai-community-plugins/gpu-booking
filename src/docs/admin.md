@@ -30,7 +30,7 @@ The controls card at the top of the page provides:
 
 ## Resource Filter
 
-The resource selector cards filter the bookings table by GPU type. All resource types are selected by default. Click a card to show only that resource type; Ctrl+click (Cmd+click on Mac) to toggle individual types on or off.
+The GPU type toggles filter the bookings table by resource. Each toggle shows the resource name, its GPU memory and its number of units, and works from the keyboard (Tab to reach it, Space or Enter to switch it) as well as the mouse. Toggles are independent: select one to show only that resource, several to show those, and with no toggle pressed (the default), all resources are shown.
 
 The booking count shows how many bookings the page lists out of all those found by the server, e.g. "18 of 129 bookings".
 
@@ -51,7 +51,7 @@ The source filter works in combination with the resource filter and text filter.
 
 ## Text Filter
 
-The search box in the toolbar filters by user, date, resource, source, or description. Filtering is case-insensitive and matches substrings. This works in combination with the resource selector and source filter above.
+The search box in the toolbar filters by user, date, resource, source, or description. Filtering is case-insensitive and matches substrings. This works in combination with the GPU type toggles and source filter above.
 
 ---
 
@@ -83,9 +83,9 @@ The main table lists all bookings with sortable columns:
 | **Resource** | Booking key of the GPU type (e.g. `nvidia-l40s/nvidia.com/gpu`) |
 | **Slot** | Slot index (0-based) |
 | **Date** | Booking date (YYYY-MM-DD) |
-| **Source** | `reserved` (user), `consumed` (Kueue) or `external` (in use outside Kueue), colour-coded |
+| **Source** | **Reserved** (user), **Consumed** (Kueue) or **Outside Kueue** (GPU in use by a pod Kueue does not manage; `external` in the API), colour-coded. The help icon in the header explains each one |
 | **Created** | Timestamp when the booking was created |
-| **Actions** | Delete button with confirmation (none on `external` bookings) |
+| **Actions** | Delete button with confirmation (none on Outside Kueue bookings) |
 
 Click any sortable column header to sort; click again to reverse. The table shows 100 bookings per page by default.
 
@@ -107,7 +107,7 @@ To delete a system booking, use the table's **Delete** button like any other boo
 
 ### Single Booking
 
-Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings, except GPUs in use outside Kueue (`external`).
+Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings, except GPUs in use outside Kueue.
 
 ### Delete All Old
 
