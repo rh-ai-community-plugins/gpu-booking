@@ -464,18 +464,38 @@ func activeReservationsAt(now time.Time) ([]userReservation, map[string]bool, er
 	return reservations, held, nil
 }
 
-func normalizedResourceID(resource string) string {
-	parts := strings.Split(resource, "/")
-	short := parts[len(parts)-1]
-
-	// For MIG types like "mig-3g.71gb", simplify to "mig-71gb"
-	if strings.HasPrefix(short, "mig-") {
-		if dotIdx := strings.LastIndex(short, "."); dotIdx >= 0 {
-			short = "mig-" + short[dotIdx+1:]
+// normalizedResourceID is the short id of a resource in object names. A MIG
+// resource is "mig-<M>gb" ("mig-71gb") when no other unsuffixed MIG resource of the same
+// flavor has that size, which keeps the names existing workbenches use;
+// otherwise (a suffixed profile, or a size shared by several profiles, e.g.
+// 3g.20gb and 4g.20gb) it is "mig-<N>g-<M>gb[-<attribute>]". The attribute of
+// a negative profile ("1g.10gb-me") is prefixed "no" to stay distinct from
+// "1g.10gb+me".
+func normalizedResourceID(cfg *database.GPUConfig, spec database.GPUResourceSpec) string {
+	short := spec.Resource[strings.LastIndex(spec.Resource, "/")+1:]
+	m := migResourceRegex.FindStringSubmatch(spec.Resource)
+	if m == nil {
+		return short
+	}
+	if m[4] == "" {
+		same := 0
+		for _, other := range cfg.Resources {
+			if o := migResourceRegex.FindStringSubmatch(other.Resource); o != nil && other.Flavor == spec.Flavor && o[2] == m[2] && o[4] == "" {
+				same++
+			}
+		}
+		if same <= 1 {
+			return "mig-" + m[2] + "gb"
 		}
 	}
-
-	return short
+	id := "mig-" + m[1] + "-" + m[2] + "gb"
+	if m[4] != "" {
+		if m[3] == "-" {
+			id += "-no"
+		}
+		id += "-" + strings.ReplaceAll(m[4], ".", "-")
+	}
+	return id
 }
 
 // kueueResourceGroups returns the single resourceGroup of the plugin's Kueue
@@ -510,11 +530,11 @@ func unitsByFlavor(cfg *database.GPUConfig, units func(spec database.GPUResource
 // reservedProfileName names a reservation HardwareProfile: "reserved-gpu",
 // "reserved-mig-18gb", ... with the flavor inserted when the config has
 // several flavors ("reserved-nvidia-l40s-gpu").
-func reservedProfileName(spec database.GPUResourceSpec, multiFlavor bool) string {
+func reservedProfileName(cfg *database.GPUConfig, spec database.GPUResourceSpec, multiFlavor bool) string {
 	if multiFlavor {
-		return "reserved-" + spec.Flavor + "-" + normalizedResourceID(spec.Resource)
+		return "reserved-" + spec.Flavor + "-" + normalizedResourceID(cfg, spec)
 	}
-	return "reserved-" + normalizedResourceID(spec.Resource)
+	return "reserved-" + normalizedResourceID(cfg, spec)
 }
 
 var errNoBookedFlavor = errors.New("no ResourceFlavor exists for the booked GPU models")
@@ -661,8 +681,8 @@ func applyUserReservation(res userReservation, exists map[string]bool) error {
 			continue
 		}
 		gpuRes := spec.Resource
-		normalized := normalizedResourceID(gpuRes)
-		profileName := reservedProfileName(spec, multiFlavor)
+		normalized := normalizedResourceID(cfg, spec)
+		profileName := reservedProfileName(cfg, spec, multiFlavor)
 		displayName, unitName := strings.ToUpper(normalized), gpuRes
 		if multiFlavor {
 			displayName, unitName = spec.Name, spec.Name

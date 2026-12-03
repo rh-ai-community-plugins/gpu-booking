@@ -37,6 +37,12 @@ Common resource types include:
 
 The memory of each resource shows next to its name (for example "45 GB"). For a full GPU it is what the NVIDIA driver reports in the `nvidia.com/gpu.memory` node label, rounded to GB, so it can sit slightly below the marketing figure. With discovery, a MIG slice takes the size in its profile name, and a full GPU shows nothing until GPU feature discovery has labelled the node. With a static config, a resource shows its memory only when `memoryGB` is set.
 
+### MIG profiles with a suffix
+
+Profiles with an attribute, such as the media-extensions profile `1g.10gb+me`, are discovered too. The NVIDIA device plugin advertises them as `nvidia.com/mig-1g.10gb.me` (`+` becomes `.`) and the booking page shows them as "MIG 1g.10gb+me".
+
+Reserved quota appears in your workbench's hardware profile list as `reserved-mig-<size>gb`. When several MIG profiles of one GPU model have the same memory (for example 3g.20gb and 4g.20gb) or carry a suffix, the name includes the compute slices, such as `reserved-mig-3g-20gb` or `reserved-mig-1g-10gb-me` (`+me.all` gives `...-me-all`, and a negative profile such as `1g.10gb-me` gives `...-no-me`), so each profile has its own entry. A name can change when the MIG layout changes: the old reservation profile is removed on the next sync, and a workbench that used it then needs the new profile picked.
+
 ### Several GPU models
 
 When the cluster has several GPU models, each model is a separate type with its own units, named after the model (e.g. `NVIDIA L40S Full GPU`, `NVIDIA A100 MIG 1g.10gb`). A booking reserves GPUs of that model only.

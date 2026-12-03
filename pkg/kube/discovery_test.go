@@ -697,3 +697,33 @@ func TestBuildResourceSpecs_MemoryGB(t *testing.T) {
 		t.Errorf("memoryGB should be omitted: %s", b)
 	}
 }
+
+func TestBuildResourceSpecs_SuffixedMIG(t *testing.T) {
+	nodes := []discoveredNode{{
+		Name: "node-1", GPUProduct: "NVIDIA-A100-SXM4-40GB", GPUMemoryMiB: 40960, GPUCount: 1,
+		Allocatable: map[string]string{
+			"nvidia.com/mig-1g.5gb":        "2",
+			"nvidia.com/mig-1g.5gb.me":     "1",
+			"nvidia.com/mig-1g.5gb-me":     "1",
+			"nvidia.com/mig-1g.5gb.me.all": "1",
+			"nvidia.com/mig-1g.5gb+me":     "9", // "+" is not a valid resource name: ignored
+		},
+	}}
+	got := map[string]database.GPUResourceSpec{}
+	for _, s := range buildResourceSpecs(nodes, 40960, "NVIDIA-A100-SXM4-40GB") {
+		got[s.Type] = s
+	}
+	if len(got) != 4 {
+		t.Fatalf("want 4 specs, got %v", got)
+	}
+	for res, name := range map[string]string{
+		"nvidia.com/mig-1g.5gb":        "MIG 1g.5gb",
+		"nvidia.com/mig-1g.5gb.me":     "MIG 1g.5gb+me",
+		"nvidia.com/mig-1g.5gb-me":     "MIG 1g.5gb-me",
+		"nvidia.com/mig-1g.5gb.me.all": "MIG 1g.5gb+me.all",
+	} {
+		if got[res].Name != name || got[res].MemoryGB != 5 {
+			t.Errorf("%s: got name %q memory %d", res, got[res].Name, got[res].MemoryGB)
+		}
+	}
+}

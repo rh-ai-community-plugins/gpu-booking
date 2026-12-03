@@ -26,6 +26,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MIG profiles with a suffix, such as the media-extensions `1g.10gb+me` and `1g.23gb+me.all` (advertised as
+  `nvidia.com/mig-1g.10gb.me`), are now discovered with their memory instead of being dropped.
+  MIG profiles that share a memory size (3g.20gb and 4g.20gb) no longer share one `reserved-...`
+  HardwareProfile: they get `reserved-mig-<N>g-<M>gb[-<suffix>]`, while names that were already
+  unambiguous (`reserved-mig-<M>gb`) stay the same. The old profile is removed on the next
+  reservation sync (#18).
 - The admin page's resource filter is now a row of toggle buttons like the booking page's GPU
   type toggles: reachable and switchable from the keyboard, with their state announced, and
   several resources can be selected without Ctrl/Cmd+click. Nothing selected still shows all
