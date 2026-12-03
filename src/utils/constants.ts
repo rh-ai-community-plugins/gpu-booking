@@ -98,6 +98,12 @@ export function formatGpuMemory(r: Pick<GPUResource, 'memoryGB'>): string {
   return r.memoryGB && r.memoryGB > 0 ? `${r.memoryGB} GB` : '';
 }
 
+/** Text of a GPU type toggle: "L40S · 45 GB (4 units)". */
+export function gpuToggleText(r: Pick<GPUResource, 'name' | 'count' | 'memoryGB'>): string {
+  const mem = formatGpuMemory(r);
+  return `${r.name}${mem ? ` · ${mem}` : ''} (${r.count} unit${r.count !== 1 ? 's' : ''})`;
+}
+
 export const FALLBACK_GPU_RESOURCES: GPUResource[] = [
   { name: 'Full GPU', type: 'nvidia.com/gpu', count: 8, share: 1.0, gpuEquivalent: 1.0 },
 ];

@@ -24,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The admin table's Source column now reads Reserved, Consumed or Outside Kueue, like the filter
   buttons and the usage legend, instead of the raw API value `external` (#12).
 
+### Fixed
+
+- The admin page's resource filter is now a row of toggle buttons like the booking page's GPU
+  type toggles: reachable and switchable from the keyboard, with their state announced, and
+  several resources can be selected without Ctrl/Cmd+click. Nothing selected still shows all
+  resources (#16).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

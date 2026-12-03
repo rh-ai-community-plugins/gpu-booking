@@ -27,7 +27,7 @@ import {
   Booking,
   todayStr,
   gpuModelSummary,
-  formatGpuMemory,
+  gpuToggleText,
   isCancellable,
 } from '../utils/constants';
 import { useBookings, useConfig, useClock, usePreemptedWorkloads } from '../utils/hooks';
@@ -410,19 +410,16 @@ const BookingPage: React.FC = () => {
               gap: '8px 16px',
             }}>
               <ToggleGroup aria-label="GPU types to show" style={{ flexWrap: 'wrap' }}>
-                {gpuResources.map((r) => {
-                  const mem = formatGpuMemory(r);
-                  return (
-                    <ToggleGroupItem
-                      key={r.type}
-                      icon={<MicrochipIcon />}
-                      text={`${r.name}${mem ? ` · ${mem}` : ''} (${r.count} unit${r.count !== 1 ? 's' : ''})`}
-                      buttonId={`gpu-type-${r.type.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`}
-                      isSelected={selectedResources.includes(r.type)}
-                      onChange={(_e, selected) => toggleResource(r.type, selected)}
-                    />
-                  );
-                })}
+                {gpuResources.map((r) => (
+                  <ToggleGroupItem
+                    key={r.type}
+                    icon={<MicrochipIcon />}
+                    text={gpuToggleText(r)}
+                    buttonId={`gpu-type-${r.type.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`}
+                    isSelected={selectedResources.includes(r.type)}
+                    onChange={(_e, selected) => toggleResource(r.type, selected)}
+                  />
+                ))}
               </ToggleGroup>
             </div>
 

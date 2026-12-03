@@ -100,7 +100,6 @@ const AdminPage: React.FC = () => {
       setData(result);
       if (result.config?.resources?.length > 0) {
         setGpuResources(result.config.resources);
-        setSelectedResources((prev) => prev.length === 0 ? result.config.resources.map((r) => r.type) : prev);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to load admin data');
@@ -172,7 +171,7 @@ const AdminPage: React.FC = () => {
       const result = await adminTriggerDiscovery();
       if (result.resources?.length > 0) {
         setGpuResources(result.resources);
-        setSelectedResources(result.resources.map((r) => r.type));
+        setSelectedResources((prev) => prev.filter((t) => result.resources.some((r) => r.type === t)));
       }
       await fetchData();
     } catch (e) {

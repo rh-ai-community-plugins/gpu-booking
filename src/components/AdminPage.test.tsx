@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import AdminPage from './AdminPage';
 import * as api from '../utils/api';
 
@@ -41,5 +41,34 @@ describe('AdminPage source column', () => {
     render(<AdminPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'About the booking sources' }));
     expect(await screen.findByText(/In use by a pod Kueue does not manage/)).toBeTruthy();
+  });
+});
+
+describe('AdminPage resource toggles', () => {
+  it('load unpressed and pressing one asks the API for that resource', async () => {
+    vi.mocked(api.adminGetBookings).mockResolvedValue({
+      bookings: [row('a', 'reserved')],
+      total: 1, limit: 100, offset: 0, totalSlots: 1, reservationSyncEnabled: false,
+      privacy: { hideNamespaces: false, hideUsers: false, hideDescriptions: false },
+      config: {
+        resources: [
+          { type: 'a', name: 'GPU A', count: 2, gpuEquivalent: 1 },
+          { type: 'b', name: 'GPU B', count: 2, gpuEquivalent: 1 },
+        ],
+        bookingWindowDays: 30,
+      },
+    } as never);
+    render(<AdminPage />);
+    const a = await screen.findByRole('button', { name: /GPU A/ });
+    expect(a.getAttribute('aria-pressed')).toBe('false');
+    expect(screen.getByRole('button', { name: /GPU B/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(vi.mocked(api.adminGetBookings).mock.calls[0][0]?.resource).toBeUndefined();
+
+    fireEvent.click(a);
+    await waitFor(() => {
+      const calls = vi.mocked(api.adminGetBookings).mock.calls;
+      expect(calls[calls.length - 1][0]?.resource).toBe('a');
+    });
+    expect(screen.getByRole('button', { name: /GPU A/ }).getAttribute('aria-pressed')).toBe('true');
   });
 });

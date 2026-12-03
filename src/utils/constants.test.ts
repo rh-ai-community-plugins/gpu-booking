@@ -9,6 +9,7 @@ import {
   formatHour,
   formatGpuMemory,
   gpuMemoryHelp,
+  gpuToggleText,
   getUtcOffsetHours,
   isPastDate,
   isCancellable,
@@ -334,5 +335,12 @@ describe('gpuMemoryHelp', () => {
     expect(gpuMemoryHelp({ type: 'nvidia-l40s/nvidia.com/gpu', resource: 'nvidia.com/gpu' })).toBe(
       'GPU memory reported by the NVIDIA driver (usable memory, slightly below the nominal size).',
     );
+  });
+});
+
+describe('gpuToggleText', () => {
+  it('joins name, memory and units', () => {
+    expect(gpuToggleText({ name: 'L40S', count: 4, memoryGB: 45 })).toBe('L40S · 45 GB (4 units)');
+    expect(gpuToggleText({ name: 'Old', count: 1 })).toBe('Old (1 unit)');
   });
 });

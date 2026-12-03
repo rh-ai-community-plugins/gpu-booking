@@ -30,7 +30,7 @@ The controls card at the top of the page provides:
 
 ## Resource Filter
 
-The resource selector cards filter the bookings table by GPU type. All resource types are selected by default. Click a card to show only that resource type; Ctrl+click (Cmd+click on Mac) to toggle individual types on or off.
+The GPU type toggles filter the bookings table by resource. Each toggle shows the resource name, its GPU memory and its number of units, and works from the keyboard (Tab to reach it, Space or Enter to switch it) as well as the mouse. Toggles are independent: select one to show only that resource, several to show those, and with no toggle pressed (the default), all resources are shown.
 
 The booking count shows how many bookings the page lists out of all those found by the server, e.g. "18 of 129 bookings".
 
