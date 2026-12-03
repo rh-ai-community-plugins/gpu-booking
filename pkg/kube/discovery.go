@@ -628,6 +628,8 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 				} else {
 					migResources[key] = &resInfo{count: count, memoryGB: memGB}
 				}
+			} else if strings.HasPrefix(key, "nvidia.com/mig-") {
+				warnOnce("gpu discovery: MIG resource with an unrecognised name is left out", "resource", key)
 			}
 		}
 	}

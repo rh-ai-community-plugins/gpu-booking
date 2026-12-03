@@ -415,7 +415,6 @@ const BookingPage: React.FC = () => {
                     key={r.type}
                     icon={<MicrochipIcon />}
                     text={gpuToggleText(r)}
-                    buttonId={`gpu-type-${r.type.toLowerCase().replace(/[^a-z0-9-]/g, '-')}`}
                     isSelected={selectedResources.includes(r.type)}
                     onChange={(_e, selected) => toggleResource(r.type, selected)}
                   />

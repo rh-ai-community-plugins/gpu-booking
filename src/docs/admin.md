@@ -51,7 +51,7 @@ The source filter works in combination with the resource filter and text filter.
 
 ## Text Filter
 
-The search box in the toolbar filters by user, date, resource, source, or description. Filtering is case-insensitive and matches substrings. This works in combination with the resource selector and source filter above.
+The search box in the toolbar filters by user, date, resource, source, or description. Filtering is case-insensitive and matches substrings. This works in combination with the GPU type toggles and source filter above.
 
 ---
 

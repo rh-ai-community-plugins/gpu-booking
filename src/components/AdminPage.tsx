@@ -82,7 +82,9 @@ const AdminPage: React.FC = () => {
   const [perPage, setPerPage] = React.useState(100);
 
   // Only pass a single resource to the server filter when exactly one is selected
-  const serverResource = selectedResources.length === 1 ? selectedResources[0] : '';
+  // A type that vanished from the config must stop filtering.
+  const effectiveResources = selectedResources.filter((t) => gpuResources.some((r) => r.type === t));
+  const serverResource = effectiveResources.length === 1 ? effectiveResources[0] : '';
   const serverSource = sourceFilter !== 'all' ? sourceFilter : '';
 
   const fetchData = React.useCallback(async () => {
@@ -224,7 +226,7 @@ const AdminPage: React.FC = () => {
 
   // Client-side filter only for multi-resource selection (single resource is server-side)
   const filtered = bookings.filter((b) => {
-    if (selectedResources.length > 1 && !selectedResources.includes(b.resource)) return false;
+    if (effectiveResources.length > 1 && !effectiveResources.includes(b.resource)) return false;
     return true;
   });
 
@@ -345,7 +347,8 @@ const AdminPage: React.FC = () => {
           </Card>
 
           {/* Resource filter */}
-          <div style={{ marginBottom: '16px' }}>
+          <div style={{ marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span style={{ fontSize: '14px', color: 'var(--pf-t--global--text--color--subtle)', marginRight: '4px' }}>GPU type:</span>
             <ResourceSelector
               resources={gpuResources}
               selectedResources={selectedResources}
