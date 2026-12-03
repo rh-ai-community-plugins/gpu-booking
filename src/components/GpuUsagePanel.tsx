@@ -10,6 +10,7 @@ import {
   EXTERNAL_COLOR,
   EXTERNAL_SOURCE,
   sourceLabel,
+  formatGpuMemory,
 } from '../utils/constants';
 import './styles.css';
 
@@ -130,6 +131,7 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           {usageData.map((usage) => {
             const { resource, totalSlots } = usage;
+            const mem = formatGpuMemory(resource);
             return (
               <div key={resource.type}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
@@ -145,7 +147,7 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                     />
                     <span style={{ fontSize: '14px', fontWeight: 600 }}>{resource.name}</span>
                     <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-                      {resource.count} units
+                      {mem && `· ${mem} · `}{resource.count} units
                     </span>
                   </div>
                   <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>

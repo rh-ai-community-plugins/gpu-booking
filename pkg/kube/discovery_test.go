@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -658,5 +659,41 @@ func TestDiscoverFrom_NameCollisions(t *testing.T) {
 	}
 	if typesOf(got) != "nvidia-l4/nvidia.com/gpu:1,nvidia-l40s/nvidia.com/gpu:1,tesla-t4/nvidia.com/gpu:1" {
 		t.Errorf("keys = %s, want one per model", typesOf(got))
+	}
+}
+
+func TestBuildResourceSpecs_MemoryGB(t *testing.T) {
+	nodes := []discoveredNode{{
+		Name:        "node-1",
+		Allocatable: map[string]string{"nvidia.com/gpu": "2", "nvidia.com/mig-1g.18gb": "4"},
+	}}
+
+	// Full GPU: label MiB rounded to GB (L40S reports 46068 MiB); MIG: size from the name.
+	specs := buildResourceSpecs(nodes, 46068, "NVIDIA-L40S")
+	if len(specs) != 2 {
+		t.Fatalf("expected 2 specs, got %d", len(specs))
+	}
+	if specs[0].MemoryGB != 45 {
+		t.Errorf("full GPU MemoryGB = %d, want 45", specs[0].MemoryGB)
+	}
+	if specs[1].MemoryGB != 18 {
+		t.Errorf("MIG MemoryGB = %d, want 18", specs[1].MemoryGB)
+	}
+
+	// carryOver keeps the field.
+	mem := &discoveryMemory{specs: map[string][]database.GPUResourceSpec{}}
+	mem.carryOver("p", specs)
+	if got := mem.carryOver("p", nil); got[0].MemoryGB != 45 || got[0].Count != 0 {
+		t.Errorf("carryOver lost MemoryGB: %+v", got[0])
+	}
+
+	// No label: full GPU has no memory and the field is left out of the JSON.
+	specs = buildResourceSpecs(nodes[:1], 0, "NVIDIA-L40S")
+	if specs[0].MemoryGB != 0 {
+		t.Errorf("MemoryGB without label = %d, want 0", specs[0].MemoryGB)
+	}
+	b, _ := json.Marshal(specs[0])
+	if strings.Contains(string(b), "memoryGB") {
+		t.Errorf("memoryGB should be omitted: %s", b)
 	}
 }

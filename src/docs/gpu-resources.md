@@ -33,6 +33,10 @@ Common resource types include:
 
 ![images/gpu-resources.png](images/gpu-resources.png)
 
+### GPU memory
+
+The memory of each resource shows next to its name (for example "45 GB"). For a full GPU it is what the NVIDIA driver reports in the `nvidia.com/gpu.memory` node label, rounded to GB, so it can sit slightly below the marketing figure. For a MIG slice it is the size in the profile name. For a full GPU, nothing shows until GPU feature discovery has labelled the node (or, with a static config, unless `memoryGB` is set).
+
 ### Several GPU models
 
 When the cluster has several GPU models, each model is a separate type with its own units, named after the model (e.g. `NVIDIA L40S Full GPU`, `NVIDIA A100 MIG 1g.10gb`). A booking reserves GPUs of that model only.

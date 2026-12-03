@@ -7,6 +7,7 @@ import {
   getMonthStartOffset,
   getDateRange,
   formatHour,
+  formatGpuMemory,
   getUtcOffsetHours,
   isPastDate,
   isCancellable,
@@ -313,5 +314,15 @@ describe('sourceLabel', () => {
     expect(sourceLabel('reserved')).toBe('Reserved');
     expect(sourceLabel('consumed')).toBe('Consumed');
     expect(sourceLabel('other')).toBe('other');
+  });
+});
+
+describe('formatGpuMemory', () => {
+  it('formats the memory in GB', () => {
+    expect(formatGpuMemory({ memoryGB: 48 })).toBe('48 GB');
+  });
+  it('is empty when unknown', () => {
+    expect(formatGpuMemory({})).toBe('');
+    expect(formatGpuMemory({ memoryGB: 0 })).toBe('');
   });
 });

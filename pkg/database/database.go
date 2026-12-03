@@ -46,6 +46,9 @@ type GPUResourceSpec struct {
 	Count         int     `json:"count"`
 	Share         float64 `json:"share"` // share of one unit within its flavor
 	GPUEquivalent float64 `json:"gpuEquivalent"`
+	// MemoryGB is the GPU memory of one unit, shown in the UI. 0 (omitted from
+	// JSON) when unknown: no node label yet, or a static config without it.
+	MemoryGB int `json:"memoryGB,omitempty"`
 }
 
 // FlavorCapacity is the CPU (cores) and memory (Gi) of one flavor's nodes.

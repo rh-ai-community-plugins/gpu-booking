@@ -9,6 +9,8 @@ export interface GPUResource {
   count: number;
   share: number;
   gpuEquivalent: number;
+  /** GPU memory of one unit in GB (absent from old backends, static configs without it, and before GPU feature discovery labels the node). */
+  memoryGB?: number;
 }
 
 export interface Booking {
@@ -72,6 +74,11 @@ export function maxAvailable(
     min = Math.min(min, resource.count - blocked);
   }
   return Math.max(0, min);
+}
+
+/** "48 GB", or "" when the memory is unknown. */
+export function formatGpuMemory(r: Pick<GPUResource, 'memoryGB'>): string {
+  return r.memoryGB && r.memoryGB > 0 ? `${r.memoryGB} GB` : '';
 }
 
 export const FALLBACK_GPU_RESOURCES: GPUResource[] = [

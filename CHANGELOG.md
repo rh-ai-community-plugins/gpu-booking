@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The GPU memory of each resource shows next to its name in the resource selector, the booking
+  dialog and the usage panel (e.g. "45 GB"). Full GPUs take it from the `nvidia.com/gpu.memory`
+  node label, MIG slices from the profile name; `GET /api/config` returns it as `memoryGB`, left
+  out when unknown (#13).
+
 ### Changed
 
 - The admin table's Source column now reads Reserved, Consumed or Outside Kueue, like the filter

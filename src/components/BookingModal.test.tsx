@@ -40,3 +40,27 @@ describe('BookingModal "Book for"', () => {
     expect(screen.getByText('user4')).toBeTruthy();
   });
 });
+
+describe('BookingModal GPU memory', () => {
+  it('shows the memory of a resource that has it', async () => {
+    vi.mocked(getNamespaces).mockResolvedValue({
+      namespaces: [{ name: 'user1', default: true, needsKueueLabel: false }],
+    });
+    render(
+      <BookingModal
+        isOpen
+        startDate="2026-12-02"
+        endDate="2026-12-02"
+        bookings={[]}
+        gpuResources={[
+          { name: 'L40S Full GPU', type: 'a', count: 4, share: 1, gpuEquivalent: 1, memoryGB: 45 },
+          { name: 'Legacy GPU', type: 'b', count: 2, share: 1, gpuEquivalent: 1 },
+        ]}
+        onClose={vi.fn()}
+        onSubmit={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/45 GB/)).toBeTruthy();
+    expect(screen.getAllByText(/ GB/)).toHaveLength(1);
+  });
+});

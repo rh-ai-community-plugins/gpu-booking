@@ -625,6 +625,7 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 			Resource:      "nvidia.com/gpu",
 			Count:         totalFullGPU,
 			GPUEquivalent: 1.0,
+			MemoryGB:      int(math.Round(float64(fullGPUMemoryMiB) / 1024.0)),
 		})
 	}
 
@@ -656,6 +657,7 @@ func buildResourceSpecs(nodes []discoveredNode, fullGPUMemoryMiB int, gpuProduct
 			Resource:      key,
 			Count:         info.count,
 			GPUEquivalent: math.Round(gpuEquiv*1000) / 1000,
+			MemoryGB:      info.memoryGB,
 		})
 	}
 
