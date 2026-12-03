@@ -50,7 +50,7 @@ import {
   AdminResponse,
   PrivacySettings,
 } from '../utils/api';
-import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking, sourceLabel } from '../utils/constants';
+import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking, sourceLabel, SOURCE_HELP, EXTERNAL_SOURCE } from '../utils/constants';
 import ResourceSelector from './ResourceSelector';
 
 type SortKey = 'id' | 'user' | 'resource' | 'slotIndex' | 'date' | 'source' | 'createdAt';
@@ -405,7 +405,21 @@ const AdminPage: React.FC = () => {
                 <Th sort={getSortParams('resource')}>Resource</Th>
                 <Th sort={getSortParams('slotIndex')}>Slot</Th>
                 <Th sort={getSortParams('date')}>Date</Th>
-                <Th sort={getSortParams('source')}>Source</Th>
+                <Th
+                  sort={getSortParams('source')}
+                  info={{
+                    ariaLabel: 'About the booking sources',
+                    popover: (
+                      <div>
+                        {['reserved', 'consumed', EXTERNAL_SOURCE].map((s) => (
+                          <div key={s}><strong>{sourceLabel(s)}</strong>: {SOURCE_HELP[s]}</div>
+                        ))}
+                      </div>
+                    ),
+                  }}
+                >
+                  Source
+                </Th>
                 <Th sort={getSortParams('createdAt')}>Created</Th>
                 <Th>Actions</Th>
               </Tr>

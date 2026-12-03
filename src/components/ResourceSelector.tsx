@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Gallery, GalleryItem, Card, CardBody } from '@patternfly/react-core';
+import { Gallery, GalleryItem, Card, CardBody, Tooltip } from '@patternfly/react-core';
 import { MicrochipIcon } from '@patternfly/react-icons';
-import { GPUResource, formatGpuMemory } from '../utils/constants';
+import { GPUResource, formatGpuMemory, gpuMemoryHelp } from '../utils/constants';
 
 interface ResourceSelectorProps {
   resources: GPUResource[];
@@ -49,7 +49,11 @@ const ResourceSelector: React.FC<ResourceSelectorProps> = ({
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
                   <MicrochipIcon />
                   <span style={{ fontWeight: 600, fontSize: '14px' }}>{r.name}</span>
-                  {mem && <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>· {mem}</span>}
+                  {mem && (
+                    <Tooltip content={gpuMemoryHelp(r)}>
+                      <span tabIndex={0} style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>· {mem}</span>
+                    </Tooltip>
+                  )}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
                   {r.count} units available per slot

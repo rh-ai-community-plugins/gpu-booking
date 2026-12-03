@@ -11,6 +11,8 @@ import {
   EXTERNAL_SOURCE,
   sourceLabel,
   formatGpuMemory,
+  gpuMemoryHelp,
+  SOURCE_HELP,
 } from '../utils/constants';
 import './styles.css';
 
@@ -121,10 +123,16 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
             </div>
           </div>
           <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-            <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> {sourceLabel('consumed')}</span>
-            <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> {sourceLabel(EXTERNAL_SOURCE)}</span>
-            <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> {sourceLabel('reserved')}</span>
-            <span><span style={{ color: FREE_COLOR }}>&#9679;</span> Free</span>
+            {[
+              ['consumed', CONSUMED_COLOR, sourceLabel('consumed')],
+              [EXTERNAL_SOURCE, EXTERNAL_COLOR, sourceLabel(EXTERNAL_SOURCE)],
+              ['reserved', RESERVED_COLOR, sourceLabel('reserved')],
+              ['free', FREE_COLOR, 'Free'],
+            ].map(([key, color, label]) => (
+              <Tooltip key={key} content={SOURCE_HELP[key]}>
+                <span tabIndex={0}><span style={{ color }}>&#9679;</span> {label}</span>
+              </Tooltip>
+            ))}
           </div>
         </div>
 
@@ -147,7 +155,15 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                     />
                     <span style={{ fontSize: '14px', fontWeight: 600 }}>{resource.name}</span>
                     <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-                      {mem && `· ${mem} · `}{resource.count} units
+                      {mem && (
+                        <>
+                          <Tooltip content={gpuMemoryHelp(resource)}>
+                            <span tabIndex={0}>· {mem}</span>
+                          </Tooltip>
+                          {' · '}
+                        </>
+                      )}
+                      {resource.count} units
                     </span>
                   </div>
                   <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>

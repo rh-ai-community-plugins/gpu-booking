@@ -46,6 +46,23 @@ export const SOURCE_LABELS: Record<string, string> = {
 
 export const sourceLabel = (source: string): string => SOURCE_LABELS[source] ?? source;
 
+/** One-line explanations of the booking sources and the Free state (tooltips, popovers; same wording as the help pages). */
+export const SOURCE_HELP: Record<string, string> = {
+  reserved: 'Booked by a user.',
+  consumed: 'In use by a running Kueue workload. It can be overridden.',
+  [EXTERNAL_SOURCE]: 'In use by a pod Kueue does not manage. It cannot be booked until the pod stops.',
+  free: 'Neither booked nor in use. It can be booked.',
+};
+
+export const OVERRIDE_HELP = 'Book this unit over the auto-booking. The running workload may be preempted.';
+export const CONSUMED_MARKER_HELP = 'Automatic booking from a running Kueue workload.';
+
+/** Explains the GPU memory shown next to a resource: MIG slices (resource key contains "/mig-") differ from full GPUs. */
+export const gpuMemoryHelp = (r: Pick<GPUResource, 'type' | 'resource'>): string =>
+  (r.resource ?? r.type).includes('/mig-')
+    ? 'Memory of this MIG slice.'
+    : 'GPU memory reported by the NVIDIA driver.';
+
 export const EXTERNAL_TITLE =
   'A pod not managed by Kueue holds this GPU. It cannot be booked until the pod stops.';
 

@@ -83,7 +83,7 @@ The main table lists all bookings with sortable columns:
 | **Resource** | Booking key of the GPU type (e.g. `nvidia-l40s/nvidia.com/gpu`) |
 | **Slot** | Slot index (0-based) |
 | **Date** | Booking date (YYYY-MM-DD) |
-| **Source** | **Reserved** (user), **Consumed** (Kueue) or **Outside Kueue** (GPU in use by a pod Kueue does not manage; `external` in the API), colour-coded |
+| **Source** | **Reserved** (user), **Consumed** (Kueue) or **Outside Kueue** (GPU in use by a pod Kueue does not manage; `external` in the API), colour-coded. The help icon in the header explains each one |
 | **Created** | Timestamp when the booking was created |
 | **Actions** | Delete button with confirmation (none on Outside Kueue bookings) |
 

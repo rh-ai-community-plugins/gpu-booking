@@ -8,6 +8,7 @@ import {
   getDateRange,
   formatHour,
   formatGpuMemory,
+  gpuMemoryHelp,
   getUtcOffsetHours,
   isPastDate,
   isCancellable,
@@ -324,5 +325,14 @@ describe('formatGpuMemory', () => {
   it('is empty when unknown', () => {
     expect(formatGpuMemory({})).toBe('');
     expect(formatGpuMemory({ memoryGB: 0 })).toBe('');
+  });
+});
+
+describe('gpuMemoryHelp', () => {
+  it('tells MIG slices from full GPUs', () => {
+    expect(gpuMemoryHelp({ type: 'nvidia-a100/nvidia.com/mig-1g.10gb' })).toBe('Memory of this MIG slice.');
+    expect(gpuMemoryHelp({ type: 'nvidia-l40s/nvidia.com/gpu', resource: 'nvidia.com/gpu' })).toBe(
+      'GPU memory reported by the NVIDIA driver.',
+    );
   });
 });

@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import AdminPage from './AdminPage';
 import * as api from '../utils/api';
 
@@ -29,5 +29,17 @@ describe('AdminPage source column', () => {
     await screen.findByText('Reserved', { selector: '.pf-v6-c-label__text' });
     expect(screen.getByText('Outside Kueue', { selector: '.pf-v6-c-label__text' })).toBeTruthy();
     expect(screen.queryByText('external')).toBeNull();
+  });
+
+  it('has a help button on the Source header that lists the three sources', async () => {
+    vi.mocked(api.adminGetBookings).mockResolvedValue({
+      bookings: [row('a', 'reserved')],
+      total: 1, limit: 100, offset: 0, totalSlots: 1, reservationSyncEnabled: false,
+      privacy: { hideNamespaces: false, hideUsers: false, hideDescriptions: false },
+      config: { resources: [{ type: 'nvidia.com/gpu', name: 'GPU', count: 2, gpuEquivalent: 1 }], bookingWindowDays: 30 },
+    } as never);
+    render(<AdminPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'About the booking sources' }));
+    expect(await screen.findByText(/In use by a pod Kueue does not manage/)).toBeTruthy();
   });
 });

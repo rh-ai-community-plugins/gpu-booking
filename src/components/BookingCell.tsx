@@ -1,7 +1,7 @@
 import * as React from 'react';
-import { Button, Label } from '@patternfly/react-core';
+import { Button, Label, Tooltip } from '@patternfly/react-core';
 import { Td } from '@patternfly/react-table';
-import { Booking, EXTERNAL_SOURCE, EXTERNAL_TITLE, formatHour, isSystemBooking } from '../utils/constants';
+import { Booking, EXTERNAL_SOURCE, EXTERNAL_TITLE, CONSUMED_MARKER_HELP, OVERRIDE_HELP, formatHour, isSystemBooking } from '../utils/constants';
 
 interface BookingCellProps {
   booking: Booking | undefined;
@@ -17,6 +17,12 @@ interface BookingCellProps {
   onEdit: (booking: Booking) => void;
   onConfirmCancel: (id: string | null) => void;
 }
+
+const ConsumedMarker: React.FC = () => (
+  <Tooltip content={CONSUMED_MARKER_HELP}>
+    <span tabIndex={0}>{'\u26A1'} consumed</span>
+  </Tooltip>
+);
 
 const BookingCell: React.FC<BookingCellProps> = ({
   booking,
@@ -78,7 +84,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
     if (past) {
       return (
         <span style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-          {booking.source === 'consumed' ? '\u26A1 consumed' : activeReservations[booking.user] ? `\uD83D\uDC0D ${activeReservations[booking.user]}` : ''}
+          {booking.source === 'consumed' ? <ConsumedMarker /> : activeReservations[booking.user] ? `\uD83D\uDC0D ${activeReservations[booking.user]}` : ''}
         </span>
       );
     }
@@ -87,16 +93,18 @@ const BookingCell: React.FC<BookingCellProps> = ({
       return (
         <div>
           <div style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--brand--default)', fontWeight: 500 }}>
-            {'\u26A1'} consumed
+            <ConsumedMarker />
           </div>
-          <Button
-            variant="warning"
-            size="sm"
-            onClick={() => onReserve(resourceType, unitIdx, date)}
-            style={{ marginTop: '4px' }}
-          >
-            Override
-          </Button>
+          <Tooltip content={OVERRIDE_HELP}>
+            <Button
+              variant="warning"
+              size="sm"
+              onClick={() => onReserve(resourceType, unitIdx, date)}
+              style={{ marginTop: '4px' }}
+            >
+              Override
+            </Button>
+          </Tooltip>
         </div>
       );
     }
@@ -140,7 +148,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
 
   return (
     <Td style={{ textAlign: 'center' }}>
-      <div title={external ? `${EXTERNAL_TITLE}${booking.description ? ` Namespace: ${booking.description}` : ''}` : booking.description || undefined}>
+      <div title={external ? `${EXTERNAL_TITLE}${booking.description ? ` Namespace: ${booking.description}` : ''}` : undefined}>
         <div style={{ fontSize: '13px', fontWeight: 500 }}>
           {booking.user}
           {isSystemBooking(booking) && (
@@ -150,7 +158,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
           )}
         </div>
         {booking.description && (
-          <div style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px', margin: '0 auto' }}>
+          <div title={external ? undefined : booking.description} style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100px', margin: '0 auto' }}>
             {booking.description}
           </div>
         )}

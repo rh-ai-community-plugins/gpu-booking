@@ -18,6 +18,7 @@ import {
   HelperTextItem,
   Split,
   SplitItem,
+  Tooltip,
 } from '@patternfly/react-core';
 import { BookableNamespace, getNamespaces } from '../utils/api';
 import {
@@ -29,6 +30,7 @@ import {
   maxAvailable,
   getUtcOffsetHours,
   formatGpuMemory,
+  gpuMemoryHelp,
 } from '../utils/constants';
 
 interface BookingModalProps {
@@ -363,7 +365,9 @@ const BookingModal: React.FC<BookingModalProps> = ({
                     <div style={{ fontSize: '14px', fontWeight: 500 }}>
                       {r.name}
                       {mem && (
-                        <span style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{' '}· {mem}</span>
+                        <Tooltip content={gpuMemoryHelp(r)}>
+                          <span tabIndex={0} style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{' '}· {mem}</span>
+                        </Tooltip>
                       )}
                     </div>
                     <div style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
