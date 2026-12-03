@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { Table, Tbody, Tr } from '@patternfly/react-table';
 import BookingCell from './BookingCell';
-import { Booking, CONSUMED_MARKER_HELP, OVERRIDE_HELP } from '../utils/constants';
+import { Booking, CONSUMED_MARKER_HELP, EXTERNAL_TITLE, OVERRIDE_HELP } from '../utils/constants';
 
 const consumed: Booking = {
   id: 'c1', user: 'alice', email: '', resource: 'nvidia.com/gpu', slotIndex: 0, date: '2099-01-01',
@@ -48,5 +48,35 @@ describe('BookingCell consumed booking', () => {
     fireEvent.focus(marker);
     expect(await screen.findByText(CONSUMED_MARKER_HELP)).toBeTruthy();
     expect(CONSUMED_MARKER_HELP).not.toMatch(/running/);
+  });
+});
+
+describe('BookingCell outside-Kueue booking', () => {
+  const external: Booking = { ...consumed, id: 'e1', user: 'unmanaged', source: 'external', description: 'team-ns' };
+  const renderCell = (b: Booking, past = false) =>
+    render(
+      <Table aria-label="t"><Tbody><Tr>
+        <BookingCell
+          booking={b} resourceType="nvidia.com/gpu" unitIdx={0} date={b.date} past={past}
+          activeReservations={{}} currentUser="bob" confirmCancelId={null}
+          onReserve={vi.fn()} onCancel={vi.fn()} onEdit={vi.fn()} onConfirmCancel={vi.fn()}
+        />
+      </Tr></Tbody></Table>,
+    );
+
+  it.each([false, true])('explains itself on focus with the namespace, no native title (past=%s)', async (past) => {
+    const { container } = renderCell(external, past);
+    expect(container.querySelector('[title]')).toBeNull();
+    const trigger = screen.getByText(/in use outside Kueue/).closest('[tabindex="0"]') as HTMLElement;
+    expect(container.querySelectorAll('[tabindex="0"]').length).toBe(1);
+    fireEvent.focus(trigger);
+    expect(await screen.findByText(`${EXTERNAL_TITLE} Namespace: team-ns`)).toBeTruthy();
+  });
+
+  it('shows only the generic text when the namespace is hidden', async () => {
+    renderCell({ ...external, description: '' });
+    fireEvent.focus(screen.getByText(/in use outside Kueue/).closest('[tabindex="0"]') as HTMLElement);
+    expect(await screen.findByText(EXTERNAL_TITLE)).toBeTruthy();
+    expect(screen.queryByText(/Namespace:/)).toBeNull();
   });
 });

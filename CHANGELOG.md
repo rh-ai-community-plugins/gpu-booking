@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   type toggles: reachable and switchable from the keyboard, with their state announced, and
   several resources can be selected without Ctrl/Cmd+click. Nothing selected still shows all
   resources (#16).
+- A calendar cell for a GPU in use outside Kueue now explains itself in a tooltip on its
+  "in use outside Kueue" label, reachable from the keyboard, instead of a mouse-only native
+  title; the namespace is included unless the privacy settings hide it (#17).
 
 ## [0.2.0] - 2026-12-02
 

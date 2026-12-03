@@ -80,9 +80,13 @@ const BookingCell: React.FC<BookingCellProps> = ({
   const renderActions = () => {
     if (external) {
       return (
-        <Label color="orange" isCompact>
-          {'\u26D4'} in use outside Kueue
-        </Label>
+        <Tooltip content={`${EXTERNAL_TITLE}${booking.description ? ` Namespace: ${booking.description}` : ''}`}>
+          <span tabIndex={0}>
+            <Label color="orange" isCompact>
+              <span aria-hidden="true">{'\u26D4'}</span> in use outside Kueue
+            </Label>
+          </span>
+        </Tooltip>
       );
     }
 
@@ -153,7 +157,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
 
   return (
     <Td style={{ textAlign: 'center' }}>
-      <div title={external ? `${EXTERNAL_TITLE}${booking.description ? ` Namespace: ${booking.description}` : ''}` : undefined}>
+      <div>
         <div style={{ fontSize: '13px', fontWeight: 500 }}>
           {booking.user}
           {isSystemBooking(booking) && (
