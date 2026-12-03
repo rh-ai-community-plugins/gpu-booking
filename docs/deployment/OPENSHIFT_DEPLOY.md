@@ -25,7 +25,7 @@ If one of these fails, install the missing piece first: [Cluster Prerequisites](
 
 ```bash
 helm install gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.2.0 \
+  --version 0.2.1 \
   --namespace cp-gpu-booking \
   --create-namespace
 ```
@@ -127,7 +127,7 @@ projects on your cluster, if you manage Kueue with GitOps, or to verify a first 
 
 ```bash
 helm upgrade gpu-booking oci://quay.io/rh-ai-community-plugins/gpu-booking-chart \
-  --version 0.2.0 --namespace cp-gpu-booking
+  --version 0.2.1 --namespace cp-gpu-booking
 ```
 
 Bookings are kept (they live on the PVC). See [CHANGELOG.md](../../CHANGELOG.md) for changes

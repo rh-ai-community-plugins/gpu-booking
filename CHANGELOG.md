@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
 ### Added
 
 - The GPU memory of each resource shows next to its name in the resource selector, the booking
@@ -194,6 +196,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: GPU booking plugin for the RHOAI Dashboard (Module Federation
   frontend), Go backend with SQLite persistence and Kueue integration, and Helm chart.
 
-[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.1.0
