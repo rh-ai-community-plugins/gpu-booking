@@ -9,6 +9,7 @@ import {
   RESERVED_COLOR,
   EXTERNAL_COLOR,
   EXTERNAL_SOURCE,
+  sourceLabel,
 } from '../utils/constants';
 import './styles.css';
 
@@ -119,9 +120,9 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
             </div>
           </div>
           <div style={{ display: 'flex', gap: '16px', fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-            <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> Consumed</span>
-            <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> Outside Kueue</span>
-            <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> Reserved</span>
+            <span><span style={{ color: CONSUMED_COLOR }}>&#9679;</span> {sourceLabel('consumed')}</span>
+            <span><span style={{ color: EXTERNAL_COLOR }}>&#9679;</span> {sourceLabel(EXTERNAL_SOURCE)}</span>
+            <span><span style={{ color: RESERVED_COLOR }}>&#9679;</span> {sourceLabel('reserved')}</span>
             <span><span style={{ color: FREE_COLOR }}>&#9679;</span> Free</span>
           </div>
         </div>

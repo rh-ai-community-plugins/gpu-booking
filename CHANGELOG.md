@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The admin table's Source column now reads Reserved, Consumed or Outside Kueue, like the filter
+  buttons and the usage legend, instead of the raw API value `external` (#12).
+
 ## [0.2.0] - 2026-12-02
 
 ### Added

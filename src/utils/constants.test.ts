@@ -13,6 +13,7 @@ import {
   buildGpuEquivalentMap,
   totalGpuEquivalents,
   gpuModelSummary,
+  sourceLabel,
   getResourceColor,
   isSystemBooking,
   blocksBooking,
@@ -303,5 +304,14 @@ describe('isPastDate', () => {
 
   it('returns false for today', () => {
     expect(isPastDate(todayStr())).toBe(false);
+  });
+});
+
+describe('sourceLabel', () => {
+  it('maps sources to display names and falls back to the raw value', () => {
+    expect(sourceLabel('external')).toBe('Outside Kueue');
+    expect(sourceLabel('reserved')).toBe('Reserved');
+    expect(sourceLabel('consumed')).toBe('Consumed');
+    expect(sourceLabel('other')).toBe('other');
   });
 });

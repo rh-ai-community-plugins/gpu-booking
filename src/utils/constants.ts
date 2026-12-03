@@ -35,6 +35,15 @@ export function isSystemBooking(b: Booking): boolean {
 /** Source of the rows the backend writes for GPUs held by pods Kueue does not manage. */
 export const EXTERNAL_SOURCE = 'external';
 
+/** Display names of the booking sources (the API and database keep the raw values). */
+export const SOURCE_LABELS: Record<string, string> = {
+  reserved: 'Reserved',
+  consumed: 'Consumed',
+  [EXTERNAL_SOURCE]: 'Outside Kueue',
+};
+
+export const sourceLabel = (source: string): string => SOURCE_LABELS[source] ?? source;
+
 export const EXTERNAL_TITLE =
   'A pod not managed by Kueue holds this GPU. It cannot be booked until the pod stops.';
 

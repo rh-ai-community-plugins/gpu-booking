@@ -50,7 +50,7 @@ import {
   AdminResponse,
   PrivacySettings,
 } from '../utils/api';
-import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking } from '../utils/constants';
+import { GPUResource, FALLBACK_GPU_RESOURCES, todayStr, isSystemBooking, sourceLabel } from '../utils/constants';
 import ResourceSelector from './ResourceSelector';
 
 type SortKey = 'id' | 'user' | 'resource' | 'slotIndex' | 'date' | 'source' | 'createdAt';
@@ -365,7 +365,7 @@ const AdminPage: React.FC = () => {
                 onClick={() => { setSourceFilter(s); setPage(1); }}
                 style={undefined}
               >
-                {s === 'all' ? 'All' : s === 'reserved' ? 'Reserved' : s === 'consumed' ? 'Consumed' : 'Outside Kueue'}
+                {s === 'all' ? 'All' : sourceLabel(s)}
               </Button>
             ))}
           </div>
@@ -429,7 +429,7 @@ const AdminPage: React.FC = () => {
                   <Td>{b.date}</Td>
                   <Td>
                     <Label color={b.source === 'consumed' ? 'green' : b.source === 'external' ? 'orange' : 'red'} isCompact>
-                      {b.source}
+                      {sourceLabel(b.source)}
                     </Label>
                   </Td>
                   <Td style={{ fontSize: '12px' }}>{b.createdAt}</Td>

@@ -1,0 +1,33 @@
+import * as React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import AdminPage from './AdminPage';
+import * as api from '../utils/api';
+
+vi.mock('../utils/api');
+vi.mock('../utils/AuthContext', () => ({ useAuth: () => ({ isAdmin: true, loading: false }) }));
+
+const row = (id: string, source: string) => ({
+  id, user: 'alice', email: '', resource: 'nvidia.com/gpu', slotIndex: 0, date: '2026-01-01',
+  slotType: 'full', createdAt: '', source, description: '', startHour: 0, endHour: 24, utcOffset: 0,
+});
+
+afterEach(() => {
+  cleanup();
+  vi.resetAllMocks();
+});
+
+describe('AdminPage source column', () => {
+  it('shows display names, not the raw API value', async () => {
+    vi.mocked(api.adminGetBookings).mockResolvedValue({
+      bookings: [row('a', 'external'), row('b', 'reserved')],
+      total: 2, limit: 100, offset: 0, totalSlots: 2, reservationSyncEnabled: false,
+      privacy: { hideNamespaces: false, hideUsers: false, hideDescriptions: false },
+      config: { resources: [{ type: 'nvidia.com/gpu', name: 'GPU', count: 2, gpuEquivalent: 1 }], bookingWindowDays: 30 },
+    } as never);
+    render(<AdminPage />);
+    await screen.findByText('Reserved', { selector: '.pf-v6-c-label__text' });
+    expect(screen.getByText('Outside Kueue', { selector: '.pf-v6-c-label__text' })).toBeTruthy();
+    expect(screen.queryByText('external')).toBeNull();
+  });
+});

@@ -83,9 +83,9 @@ The main table lists all bookings with sortable columns:
 | **Resource** | Booking key of the GPU type (e.g. `nvidia-l40s/nvidia.com/gpu`) |
 | **Slot** | Slot index (0-based) |
 | **Date** | Booking date (YYYY-MM-DD) |
-| **Source** | `reserved` (user), `consumed` (Kueue) or `external` (in use outside Kueue), colour-coded |
+| **Source** | **Reserved** (user), **Consumed** (Kueue) or **Outside Kueue** (GPU in use by a pod Kueue does not manage; `external` in the API), colour-coded |
 | **Created** | Timestamp when the booking was created |
-| **Actions** | Delete button with confirmation (none on `external` bookings) |
+| **Actions** | Delete button with confirmation (none on Outside Kueue bookings) |
 
 Click any sortable column header to sort; click again to reverse. The table shows 100 bookings per page by default.
 
@@ -107,7 +107,7 @@ To delete a system booking, use the table's **Delete** button like any other boo
 
 ### Single Booking
 
-Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings, except GPUs in use outside Kueue (`external`).
+Click the **Delete** button on any row. A confirmation prompt appears with **Confirm** and **Cancel** buttons. Admin can delete any booking, including consumed Kueue bookings, except GPUs in use outside Kueue.
 
 ### Delete All Old
 
