@@ -35,7 +35,7 @@ Common resource types include:
 
 ### GPU memory
 
-The memory of each resource shows next to its name (for example "45 GB"). For a full GPU it is what the NVIDIA driver reports in the `nvidia.com/gpu.memory` node label, rounded to GB, so it can sit slightly below the marketing figure. For a MIG slice it is the size in the profile name. For a full GPU, nothing shows until GPU feature discovery has labelled the node (or, with a static config, unless `memoryGB` is set).
+The memory of each resource shows next to its name (for example "45 GB"). For a full GPU it is what the NVIDIA driver reports in the `nvidia.com/gpu.memory` node label, rounded to GB, so it can sit slightly below the marketing figure. With discovery, a MIG slice takes the size in its profile name, and a full GPU shows nothing until GPU feature discovery has labelled the node. With a static config, a resource shows its memory only when `memoryGB` is set.
 
 ### Several GPU models
 

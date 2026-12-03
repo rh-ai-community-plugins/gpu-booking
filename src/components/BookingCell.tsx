@@ -18,11 +18,16 @@ interface BookingCellProps {
   onConfirmCancel: (id: string | null) => void;
 }
 
-const ConsumedMarker: React.FC = () => (
-  <Tooltip content={CONSUMED_MARKER_HELP}>
-    <span tabIndex={0}>{'\u26A1'} consumed</span>
-  </Tooltip>
-);
+// Past cells have no Override button, so the marker itself carries the explanation (focusable).
+// Future cells put it in the Override tooltip instead, to keep one tab stop.
+const ConsumedMarker: React.FC<{ explain?: boolean }> = ({ explain }) => {
+  const marker = (
+    <span tabIndex={explain ? 0 : undefined}>
+      <span aria-hidden="true">{'\u26A1'}</span> consumed
+    </span>
+  );
+  return explain ? <Tooltip content={CONSUMED_MARKER_HELP}>{marker}</Tooltip> : marker;
+};
 
 const BookingCell: React.FC<BookingCellProps> = ({
   booking,
@@ -84,7 +89,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
     if (past) {
       return (
         <span style={{ fontSize: '10px', color: 'var(--pf-t--global--text--color--subtle)' }}>
-          {booking.source === 'consumed' ? <ConsumedMarker /> : activeReservations[booking.user] ? `\uD83D\uDC0D ${activeReservations[booking.user]}` : ''}
+          {booking.source === 'consumed' ? <ConsumedMarker explain /> : activeReservations[booking.user] ? `\uD83D\uDC0D ${activeReservations[booking.user]}` : ''}
         </span>
       );
     }
@@ -95,7 +100,7 @@ const BookingCell: React.FC<BookingCellProps> = ({
           <div style={{ fontSize: '11px', color: 'var(--pf-t--global--text--color--brand--default)', fontWeight: 500 }}>
             <ConsumedMarker />
           </div>
-          <Tooltip content={OVERRIDE_HELP}>
+          <Tooltip content={`${CONSUMED_MARKER_HELP} ${OVERRIDE_HELP}`}>
             <Button
               variant="warning"
               size="sm"

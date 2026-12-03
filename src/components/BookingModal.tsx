@@ -366,7 +366,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
                       {r.name}
                       {mem && (
                         <Tooltip content={gpuMemoryHelp(r)}>
-                          <span tabIndex={0} style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{' '}· {mem}</span>
+                          <span tabIndex={0} style={{ fontSize: '12px', color: 'var(--pf-t--global--text--color--subtle)' }}>{' '}<span aria-hidden="true">· </span>{mem}</span>
                         </Tooltip>
                       )}
                     </div>

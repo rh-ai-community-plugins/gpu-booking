@@ -442,13 +442,13 @@ const AdminPage: React.FC = () => {
                   <Td>{b.slotIndex}</Td>
                   <Td>{b.date}</Td>
                   <Td>
-                    <Label color={b.source === 'consumed' ? 'green' : b.source === 'external' ? 'orange' : 'red'} isCompact>
+                    <Label color={b.source === 'consumed' ? 'green' : b.source === EXTERNAL_SOURCE ? 'orange' : 'red'} isCompact>
                       {sourceLabel(b.source)}
                     </Label>
                   </Td>
                   <Td style={{ fontSize: '12px' }}>{b.createdAt}</Td>
                   <Td>
-                    {b.source === 'external' ? null : confirmDeleteId === b.id ? (
+                    {b.source === EXTERNAL_SOURCE ? null : confirmDeleteId === b.id ? (
                       <Split hasGutter>
                         <SplitItem>
                           <Button variant="danger" size="sm" onClick={() => handleDelete(b.id)}>

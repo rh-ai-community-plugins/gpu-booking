@@ -332,7 +332,7 @@ describe('gpuMemoryHelp', () => {
   it('tells MIG slices from full GPUs', () => {
     expect(gpuMemoryHelp({ type: 'nvidia-a100/nvidia.com/mig-1g.10gb' })).toBe('Memory of this MIG slice.');
     expect(gpuMemoryHelp({ type: 'nvidia-l40s/nvidia.com/gpu', resource: 'nvidia.com/gpu' })).toBe(
-      'GPU memory reported by the NVIDIA driver.',
+      'GPU memory reported by the NVIDIA driver (usable memory, slightly below the nominal size).',
     );
   });
 });

@@ -36,9 +36,9 @@ const STATE_ON_COLOR: Record<string, string> = {
 };
 
 const STATE_LABEL: Record<string, string> = {
-  reserved: 'booked',
-  [EXTERNAL_SOURCE]: 'in use (outside Kueue)',
-  consumed: 'in use (Kueue)',
+  reserved: 'reserved',
+  [EXTERNAL_SOURCE]: 'outside Kueue',
+  consumed: 'consumed (Kueue)',
 };
 
 // The bookings that decide a unit's state: reserved ones, else those outside Kueue, else
@@ -130,7 +130,7 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
               ['free', FREE_COLOR, 'Free'],
             ].map(([key, color, label]) => (
               <Tooltip key={key} content={SOURCE_HELP[key]}>
-                <span tabIndex={0}><span style={{ color }}>&#9679;</span> {label}</span>
+                <span tabIndex={0}><span aria-hidden="true" style={{ color }}>&#9679;</span> {label}</span>
               </Tooltip>
             ))}
           </div>
@@ -158,9 +158,9 @@ const GpuUsagePanel: React.FC<GpuUsagePanelProps> = ({ bookings, resources, sele
                       {mem && (
                         <>
                           <Tooltip content={gpuMemoryHelp(resource)}>
-                            <span tabIndex={0}>· {mem}</span>
+                            <span tabIndex={0}><span aria-hidden="true">· </span>{mem}</span>
                           </Tooltip>
-                          {' · '}
+                          <span aria-hidden="true"> · </span>
                         </>
                       )}
                       {resource.count} units

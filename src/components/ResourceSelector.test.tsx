@@ -14,7 +14,7 @@ const resources: GPUResource[] = [
 describe('ResourceSelector GPU memory', () => {
   it('shows the memory when set and nothing when absent', () => {
     render(<ResourceSelector resources={resources} selectedResources={['a']} onSelectionChange={vi.fn()} />);
-    expect(screen.getByText('\u00B7 45 GB')).toBeTruthy();
+    expect(screen.getByText('45 GB', { exact: false })).toBeTruthy();
     expect(screen.getByText('Legacy GPU')).toBeTruthy();
     expect(screen.queryAllByText(/ GB$/)).toHaveLength(1);
   });

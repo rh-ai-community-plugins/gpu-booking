@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The GPU memory of each resource shows next to its name in the resource selector, the booking
-  dialog and the usage panel (e.g. "45 GB"). Full GPUs take it from the `nvidia.com/gpu.memory`
-  node label, MIG slices from the profile name; `GET /api/config` returns it as `memoryGB`, left
-  out when unknown (#13).
+  dialog, the booking page's GPU type toggles and the usage panel (e.g. "45 GB"). Full GPUs take
+  it from the `nvidia.com/gpu.memory` node label, MIG slices from the profile name;
+  `GET /api/config` returns it as `memoryGB`, left out when unknown. Static configs need the new
+  optional chart value `gpuConfig.resources[].memoryGB` (whole number) to show it (#13).
 - Short explanations in place: a help popover on the admin Source column, tooltips on the usage
   legend, the calendar's Override button and consumed marker, and the GPU memory (#14).
 

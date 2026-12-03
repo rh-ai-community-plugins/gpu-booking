@@ -31,7 +31,7 @@ Kueue auto-bookings are visually distinct in the booking grid:
 
 | Indicator | Meaning |
 |-----------|---------|
-| Lightning bolt label | Automatic booking from a running Kueue workload (consumed) |
+| Lightning bolt label | Automatic booking created from a Kueue workload's GPU usage (consumed) |
 | Amber **Override** button | Books this unit over the auto-booking, in the booking dialog. The running workload may be preempted |
 | Namespace/owner name | Shows which project is using the resource |
 

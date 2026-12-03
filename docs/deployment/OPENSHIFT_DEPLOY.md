@@ -229,7 +229,7 @@ What the chart creates (in `cp-gpu-booking` unless `namespace` is overridden):
 | `gpuConfig` | H200 + MIG example | Static GPU resources, CPU and memory totals; used only when discovery is off |
 | `gpuConfig.flavorName` | `h200` | Kueue ResourceFlavor the plugin uses when discovery is off, for resources without their own `flavor` |
 | `gpuConfig.resources[].type` | `<flavor>/<resource>` | Booking key. Keep the `type` of an existing install (e.g. `nvidia.com/gpu`) so its bookings stay valid; omit it for new resources. Keys must be unique |
-| `gpuConfig.resources[].memoryGB` | none | Optional GPU memory in GB of one unit, shown next to the resource name. Discovery fills it by itself |
+| `gpuConfig.resources[].memoryGB` | none | Optional GPU memory of one unit, as a whole number of GB, shown next to the resource name. Discovery fills it by itself |
 | `gpuConfig.resources[].resource` | the resource's `type` | Kubernetes resource, e.g. `nvidia.com/gpu` |
 | `gpuConfig.resources[].flavor` | `gpuConfig.flavorName` | ResourceFlavor of this GPU model (one per model). `share` is per flavor; `totalCpu`/`totalMemory` are split evenly between flavors |
 
