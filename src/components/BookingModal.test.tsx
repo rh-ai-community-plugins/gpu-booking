@@ -1,17 +1,17 @@
 import * as React from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import BookingModal from './BookingModal';
 import { getNamespaces } from '../utils/api';
 
 vi.mock('../utils/api', () => ({ getNamespaces: vi.fn() }));
 
-const openDialog = () =>
+const openDialog = (startDate = '2026-12-02', endDate = '2026-12-02') =>
   render(
     <BookingModal
       isOpen
-      startDate="2026-12-02"
-      endDate="2026-12-02"
+      startDate={startDate}
+      endDate={endDate}
       bookings={[]}
       gpuResources={[]}
       onClose={vi.fn()}
@@ -20,6 +20,42 @@ const openDialog = () =>
   );
 
 afterEach(cleanup);
+
+beforeEach(() => {
+  vi.mocked(getNamespaces).mockResolvedValue({ namespaces: [] });
+});
+
+const dateValue = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).value;
+
+describe('BookingModal date range', () => {
+  it('sets the end date to a start date moved past it', () => {
+    openDialog('2026-12-02', '2026-12-07');
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-12-18' } });
+    expect(dateValue('Start date')).toBe('2026-12-18');
+    expect(dateValue('End date')).toBe('2026-12-18');
+  });
+
+  it('sets the start date to an end date moved before it', () => {
+    openDialog('2026-12-18', '2026-12-18');
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-12-07' } });
+    expect(dateValue('Start date')).toBe('2026-12-07');
+    expect(dateValue('End date')).toBe('2026-12-07');
+  });
+
+  it('leaves a valid range alone', () => {
+    openDialog('2026-12-07', '2026-12-18');
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '2026-12-02' } });
+    fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-12-24' } });
+    expect(dateValue('Start date')).toBe('2026-12-02');
+    expect(dateValue('End date')).toBe('2026-12-24');
+  });
+
+  it('does not clamp when a date is cleared', () => {
+    openDialog('2026-12-07', '2026-12-18');
+    fireEvent.change(screen.getByLabelText('Start date'), { target: { value: '' } });
+    expect(dateValue('End date')).toBe('2026-12-18');
+  });
+});
 
 describe('BookingModal "Book for"', () => {
   it('opens for a user whose namespace exists', async () => {

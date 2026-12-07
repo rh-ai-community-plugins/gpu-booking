@@ -159,6 +159,17 @@ const BookingModal: React.FC<BookingModalProps> = ({
     0,
   );
 
+  // Keep the range valid in one day: an inverted range becomes that single day.
+  const handleStartChange = (value: string) => {
+    setStart(value);
+    if (value && end && value > end) setEnd(value);
+  };
+
+  const handleEndChange = (value: string) => {
+    setEnd(value);
+    if (value && start && value < start) setStart(value);
+  };
+
   const handleSubmit = async () => {
     if (totalResources === 0 || needsProject) return;
     setSubmitting(true);
@@ -202,7 +213,8 @@ const BookingModal: React.FC<BookingModalProps> = ({
                 <input
                   type="date"
                   value={start}
-                  onChange={(e) => setStart(e.target.value)}
+                  aria-label="Start date"
+                  onChange={(e) => handleStartChange(e.target.value)}
                   style={{ width: '100%', padding: '6px 12px', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: '4px' }}
                 />
               </SplitItem>
@@ -211,7 +223,8 @@ const BookingModal: React.FC<BookingModalProps> = ({
                 <input
                   type="date"
                   value={end}
-                  onChange={(e) => setEnd(e.target.value)}
+                  aria-label="End date"
+                  onChange={(e) => handleEndChange(e.target.value)}
                   style={{ width: '100%', padding: '6px 12px', border: '1px solid var(--pf-t--global--border--color--default)', borderRadius: '4px' }}
                 />
               </SplitItem>
