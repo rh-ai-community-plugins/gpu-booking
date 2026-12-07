@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-07
+
+### Fixed
+
+- In the booking dialog, moving the From date past the To date moves To to the same day, and
+  moving To before From moves From to the same day, so the range is always valid and an
+  inverted range becomes a one-day reservation.
+
 ## [0.2.1] - 2026-12-03
 
 ### Added
@@ -213,7 +221,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: GPU booking plugin for the RHOAI Dashboard (Module Federation
   frontend), Go backend with SQLite persistence and Kueue integration, and Helm chart.
 
-[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/rh-ai-community-plugins/gpu-booking/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.2.0
 [0.1.0]: https://github.com/rh-ai-community-plugins/gpu-booking/releases/tag/v0.1.0
